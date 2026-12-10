@@ -3,14 +3,16 @@ from momanim.constants import ColorSpace
 
 
 struct Image[dtype: DType = DType.uint8](Movable, Writable):
-    var _data: UnsafePointer[Scalar[Self.dtype], MutExternalOrigin]
+    var _data: Pointer[Scalar[Self.dtype], MutUntrackedOrigin]
     var w: UInt
     var h: UInt
     var ch: UInt
     "Number of channels (or planes in ffmpeg parlance)."
     var color_space: ColorSpace
     "Defines how the underlying pointer data is to be interpreted."
-    var io_backend_opaque_params: Dict[String, OpaquePointer[MutExternalOrigin]]
+    var io_backend_opaque_params: Dict[
+        String, OpaquePointer[MutUntrackedOrigin]
+    ]
     """Private params used by the io backend to read or write this Image."""
     var line_size: UInt
     """Bytes per row (row stride). Must match the underlying buffer layout."""
@@ -26,7 +28,7 @@ struct Image[dtype: DType = DType.uint8](Movable, Writable):
         self.h = 1
         self.ch = 1
         self.line_size = self.w
-        self._data = elems.unsafe_ptr().unsafe_origin_cast[MutExternalOrigin]()
+        self._data = elems.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
         self.color_space = ColorSpace.RGB_24
         self.io_backend_opaque_params = {}
 
@@ -37,7 +39,7 @@ struct Image[dtype: DType = DType.uint8](Movable, Writable):
         ch: UInt,
         line_size: UInt,
         color_space: ColorSpace,
-        ptr: UnsafePointer[Scalar[Self.dtype], MutExternalOrigin],
+        ptr: Pointer[Scalar[Self.dtype], MutUntrackedOrigin],
     ) raises:
         self.w = w
         self.h = h
@@ -45,11 +47,11 @@ struct Image[dtype: DType = DType.uint8](Movable, Writable):
         self.line_size = line_size
         self.color_space = color_space
         self.io_backend_opaque_params = {}
-        self._data = ptr.unsafe_origin_cast[MutExternalOrigin]()
+        self._data = ptr.unsafe_origin_cast[MutUntrackedOrigin]()
 
     def __init__(
         out self,
-        var ptr: UnsafePointer[Scalar[Self.dtype], MutExternalOrigin],
+        var ptr: Pointer[Scalar[Self.dtype], MutUntrackedOrigin],
         size: Int,
         line_size: UInt,
     ) raises:
@@ -63,7 +65,7 @@ struct Image[dtype: DType = DType.uint8](Movable, Writable):
         self.h = 1
         self.ch = 1
         self.line_size = line_size
-        self._data = ptr.unsafe_origin_cast[MutExternalOrigin]()
+        self._data = ptr.unsafe_origin_cast[MutUntrackedOrigin]()
         self.color_space = ColorSpace.RGB_24
         self.io_backend_opaque_params = {}
 
@@ -72,7 +74,7 @@ struct Image[dtype: DType = DType.uint8](Movable, Writable):
         w: UInt,
         h: UInt,
         ch: UInt,
-        var ptr: UnsafePointer[Scalar[Self.dtype], MutExternalOrigin],
+        var ptr: Pointer[Scalar[Self.dtype], MutUntrackedOrigin],
         size: Int,
         color_space: ColorSpace,
         line_size: UInt,
@@ -81,6 +83,6 @@ struct Image[dtype: DType = DType.uint8](Movable, Writable):
         self.h = h
         self.ch = ch
         self.line_size = line_size
-        self._data = ptr.unsafe_origin_cast[MutExternalOrigin]()
+        self._data = ptr.unsafe_origin_cast[MutUntrackedOrigin]()
         self.color_space = color_space
         self.io_backend_opaque_params = {}

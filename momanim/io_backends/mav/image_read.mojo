@@ -11,7 +11,8 @@ from mav.ffmpeg.avformat import AVFormatContext
 from mav.ffmpeg.avutil.dict import AVDictionary
 from mav.ffmpeg.avcodec.defs import AV_INPUT_BUFFER_PADDING_SIZE
 from mav.ffmpeg.avutil.avutil import AV_NOPTS_VALUE
-from std.memory import memset
+from std.memory import unsafe_memset
+from std.memory.alloc import unsafe_alloc
 from mav.ffmpeg.avcodec.avcodec import AVCodecContext
 from mav.ffmpeg.avutil.frame import AVFrame
 from mav.ffmpeg.avutil.error import AVERROR, AVERROR_EOF
@@ -19,12 +20,13 @@ from mav.ffmpeg.avutil.pixfmt import AVPixelFormat
 from mav.ffmpeg.avutil.rational import AVRational
 from mav.ffmpeg.avutil.pixfmt import AVColorRange
 from std.logger.logger import Logger, Level, DEFAULT_LEVEL
-from mav._clib import CPointer, MutCPointer, ImmutCPointer
+from mav._clib import OptionalOpaquePointer
 
 from std.testing import assert_equal
 
 from momanim.io_backends.image import Image
 from momanim.constants import ColorSpace
+from momanim.io_backends.mav.utils import Ptr, ImmPtr
 
 comptime _logger = Logger[level=DEFAULT_LEVEL]()
 
@@ -65,13 +67,13 @@ def get_ch(pix_fmt: AVPixelFormat.ENUM_DTYPE) raises -> c_int:
 
 
 def decode(
-    dec_ctx: UnsafePointer[AVCodecContext, origin=MutExternalOrigin],
-    frame: UnsafePointer[AVFrame, origin=MutExternalOrigin],
-    pkt: UnsafePointer[AVPacket, origin=MutExternalOrigin],
+    dec_ctx: Ptr[AVCodecContext],
+    frame: Ptr[AVFrame],
+    pkt: Ptr[AVPacket],
     mut image_info: ImageInfo,
     mut output_buffer: List[c_uchar],
 ) raises:
-    var ret: c_int = avcodec.avcodec_send_packet(dec_ctx, pkt.as_immutable())
+    var ret: c_int = avcodec.avcodec_send_packet(dec_ctx, pkt.as_imm())
     _logger.debug("Packet sent successfully.")
 
     while ret >= 0:
@@ -80,19 +82,23 @@ def decode(
             break
         _logger.debug("Frame received successfully.")
 
-        image_info.width = frame[].width
-        image_info.height = frame[].height
-        image_info.format = dec_ctx[].pix_fmt
-        image_info.ch = get_ch(dec_ctx[].pix_fmt)
-        image_info.color_range = dec_ctx[].color_range
-        image_info.line_size = frame[].linesize[0]
+        ref f = frame.value()[]
+        ref ctx = dec_ctx.value()[]
+        image_info.width = f.width
+        image_info.height = f.height
+        image_info.format = ctx.pix_fmt
+        image_info.ch = get_ch(ctx.pix_fmt)
+        image_info.color_range = ctx.color_range
+        image_info.line_size = f.linesize[0]
         # TODO: We should instead extend via passing in a List, that way
         # we do a chunked move operation instead of a copy which is
         # what is happening here. (dont be fooled by the ptr pass)
+        if not f.data[0]:
+            continue
         output_buffer.extend(
             Span(
-                ptr=frame[].data[0].value(),
-                length=Int(frame[].linesize[0] * frame[].height),
+                unsafe_ptr=f.data[0].value().as_imm(),
+                length=Int(f.linesize[0] * f.height),
             )
         )
 
@@ -108,42 +114,49 @@ def image_read[
     """
     _logger.info("Reading image from path: ", path)
 
-    var dict = MutCPointer[AVDictionary]()
-    var dict_ptr = alloc[MutCPointer[AVDictionary]](1)
-    dict_ptr[] = dict
-    var extension = path.suffix()
+    var dict_ptr = unsafe_alloc[
+        Optional[Pointer[AVDictionary, MutUntrackedOrigin]]
+    ](1)
+    dict_ptr[] = None
 
-    var input_buffer = InlineArray[
+    var input_buffer = Array[
         c_uchar, Int(in_buffer_size + AV_INPUT_BUFFER_PADDING_SIZE)
     ](uninitialized=True)
     var output_buffer = List[c_uchar](capacity=Int(in_buffer_size))
 
-    # Set the AV_INPUT_BUFFER_PADDING_SIZE portion of the input_buffer to zero.
-    memset(
-        input_buffer.unsafe_ptr() + in_buffer_size,
-        0,
-        Int(AV_INPUT_BUFFER_PADDING_SIZE),
+    unsafe_memset(
+        ptr=input_buffer.unsafe_ptr().unsafe_offset(in_buffer_size),
+        value=0,
+        count=Int(AV_INPUT_BUFFER_PADDING_SIZE),
+    )
+    var read_span = Span(
+        unsafe_ptr=input_buffer.unsafe_ptr(), length=Int(in_buffer_size)
     )
 
-    var packet = avcodec.av_packet_alloc().value()
+    var packet: Ptr[AVPacket] = avcodec.av_packet_alloc()
+    var extension = path.suffix().copy()
     var codec = avcodec.avcodec_find_decoder_by_name(extension)
-    var parser = avcodec.av_parser_init(codec.value()[].id).value()
-    var context = avcodec.avcodec_alloc_context3(codec).value()
-    # TODO: change the load format on extension.
-    context[].pix_fmt = AVPixelFormat.AV_PIX_FMT_RGB24._value
+    var parser = avcodec.av_parser_init(codec.value()[].id)
+    var context = avcodec.avcodec_alloc_context3(codec)
+    context.value()[].pix_fmt = AVPixelFormat.AV_PIX_FMT_RGB24._value
+    if not packet or not parser or not context:
+        raise Error("Failed to allocate decoder state")
     var ret = avcodec.avcodec_open2(context, codec, dict_ptr)
     assert_equal(ret, 0)
-    var frame = avutil.av_frame_alloc().value()
+    var frame: Ptr[AVFrame] = avutil.av_frame_alloc()
+    if not frame:
+        raise Error("Failed to allocate frame")
     var image_info = ImageInfo()
 
+    ref pkt = packet.value()[]
     with open(path, "r") as f:
         while True:
-            var data = (
-                input_buffer.unsafe_ptr().as_immutable()
-                # NOTE: Do we need to do this?
-                .unsafe_origin_cast[ImmutExternalOrigin]()
+            var data: ImmPtr[c_uchar] = (
+                input_buffer.unsafe_ptr()
+                .as_imm()
+                .unsafe_origin_cast[ImmUntrackedOrigin]()
             )
-            var data_size = c_int(f.read(buffer=input_buffer))
+            var data_size = c_int(f.read(buffer=read_span))
             if data_size == 0:
                 break
 
@@ -152,8 +165,8 @@ def image_read[
                 var size = avcodec.av_parser_parse2(
                     parser,
                     context,
-                    UnsafePointer(to=packet[].data),
-                    UnsafePointer(to=packet[].size),
+                    Pointer(to=pkt.data),
+                    Pointer(to=pkt.size),
                     data,
                     data_size,
                     AV_NOPTS_VALUE,
@@ -162,11 +175,11 @@ def image_read[
                 )
 
                 _logger.debug("Parsed size: ", size)
-                data += size
+                data = data.value().unsafe_offset(Int(size))
                 data_size -= size
 
-                if packet[].size > 0:
-                    _logger.debug("Packet size is: ", packet[].size)
+                if pkt.size > 0:
+                    _logger.debug("Packet size is: ", pkt.size)
                     decode(
                         context,
                         frame,
@@ -178,22 +191,14 @@ def image_read[
     _logger.debug("Image info: ", image_info)
     _logger.debug("Output buffer: ", len(output_buffer))
 
-    var frame_ptr = alloc[MutCPointer[AVFrame]](1)
-    frame_ptr[] = frame
-    avutil.av_frame_free(frame_ptr)
-    frame_ptr.free()
-    var pkt_ptr = alloc[MutCPointer[AVPacket]](1)
-    pkt_ptr[] = packet
-    avcodec.av_packet_free(pkt_ptr)
-    pkt_ptr.free()
+    avutil.av_frame_free(Pointer(to=frame))
+    avcodec.av_packet_free(Pointer(to=packet))
     avcodec.av_parser_close(parser)
-    var ctx_ptr = alloc[MutCPointer[AVCodecContext]](1)
-    ctx_ptr[] = context
-    avcodec.avcodec_free_context(ctx_ptr)
-    ctx_ptr.free()
+    avcodec.avcodec_free_context(Pointer(to=context))
+    dict_ptr.unsafe_free()
 
     var image = Image[c_uchar.dtype](
-        output_buffer.unsafe_ptr().unsafe_origin_cast[MutExternalOrigin](),
+        output_buffer.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
         len(output_buffer),
         UInt(image_info.line_size),
     )
@@ -202,9 +207,9 @@ def image_read[
     image.ch = UInt(image_info.ch)
     image.io_backend_opaque_params = {}
     image.io_backend_opaque_params["color_range"] = (
-        UnsafePointer(to=image_info.color_range)
-        .bitcast[NoneType]()
-        .unsafe_origin_cast[MutExternalOrigin]()
+        Pointer(to=image_info.color_range)
+        .unsafe_bitcast[NoneType]()
+        .unsafe_origin_cast[MutUntrackedOrigin]()
     )
     if image_info.format == AVPixelFormat.AV_PIX_FMT_RGB24._value:
         image.color_space = ColorSpace.RGB_24

@@ -60,6 +60,7 @@ RUN apt-get update \
         tree \
         wget \
         llvm \
+        openssh-client \
         clang \
         zlib1g-dev \
         gnupg \

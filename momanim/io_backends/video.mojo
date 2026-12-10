@@ -3,15 +3,15 @@ from momanim.constants import ColorSpace
 
 
 struct VideoFrame[dtype: DType = DType.uint8](Copyable, Movable, Writable):
-    var _data: UnsafePointer[Scalar[Self.dtype], MutExternalOrigin]
+    var _data: Pointer[Scalar[Self.dtype], MutUntrackedOrigin]
 
     def __init__(
         out self,
-        var ptr: UnsafePointer[Scalar[Self.dtype], MutExternalOrigin],
+        var ptr: Pointer[Scalar[Self.dtype], MutUntrackedOrigin],
         size: Int,
         copy: Bool = False,
     ) raises:
-        self._data = ptr.unsafe_origin_cast[MutExternalOrigin]()
+        self._data = ptr.unsafe_origin_cast[MutUntrackedOrigin]()
 
 
 # TODO: Video should default to RGBA_32.
@@ -28,7 +28,9 @@ struct Video[dtype: DType = DType.uint8](Copyable, Movable, Sized, Writable):
     "Number of channels (or planes in ffmpeg parlance)."
     var color_space: ColorSpace
     "Defines how the underlying pointer data is to be interpreted."
-    var io_backend_opaque_params: Dict[String, OpaquePointer[MutExternalOrigin]]
+    var io_backend_opaque_params: Dict[
+        String, OpaquePointer[MutUntrackedOrigin]
+    ]
     """Private params used by the io backend to read or write this Video."""
     var linesize: Int  # TODO: Why is this Int?
     """Bytes per row (row stride). Must match the underlying buffer layout."""
@@ -66,7 +68,7 @@ struct Video[dtype: DType = DType.uint8](Copyable, Movable, Sized, Writable):
         self._frames = List[VideoFrame[Self.dtype]]()
         self.linesize = len(elems)
         var frame = VideoFrame(
-            elems.unsafe_ptr().unsafe_origin_cast[MutExternalOrigin](),
+            elems.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin](),
             len(elems),
         )
         self._frames.append(frame^)
@@ -75,7 +77,7 @@ struct Video[dtype: DType = DType.uint8](Copyable, Movable, Sized, Writable):
 
     def __init__(
         out self,
-        var ptr: UnsafePointer[Scalar[Self.dtype], MutExternalOrigin],
+        var ptr: Pointer[Scalar[Self.dtype], MutUntrackedOrigin],
         size: Int,
     ) raises:
         self.w = UInt(size)
@@ -96,9 +98,9 @@ struct Video[dtype: DType = DType.uint8](Copyable, Movable, Sized, Writable):
 
     def steal_frame(
         mut self,
-        var frame_ptr: UnsafePointer[
-            Optional[UnsafePointer[Scalar[Self.dtype], MutExternalOrigin]],
-            MutExternalOrigin,
+        var frame_ptr: Pointer[
+            Optional[Pointer[Scalar[Self.dtype], MutUntrackedOrigin]],
+            MutUntrackedOrigin,
         ],
         linesize: Int,
         copy: Bool = False,
@@ -106,7 +108,7 @@ struct Video[dtype: DType = DType.uint8](Copyable, Movable, Sized, Writable):
         self.linesize = linesize
         var buf_size = linesize * Int(self.h)
         var frame = VideoFrame[Self.dtype](
-            frame_ptr[0].value(), buf_size, copy=copy
+            frame_ptr[].value(), buf_size, copy=copy
         )
         self._frames.append(frame^)
 
@@ -117,7 +119,7 @@ struct Video[dtype: DType = DType.uint8](Copyable, Movable, Sized, Writable):
 
     def unsafe_ptr(
         mut self, frame_idx: Int
-    ) -> UnsafePointer[Scalar[Self.dtype], MutExternalOrigin]:
+    ) -> Pointer[Scalar[Self.dtype], MutUntrackedOrigin]:
         return self._frames[frame_idx]._data
 
     def __len__(self) -> Int:
