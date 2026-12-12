@@ -1,4 +1,6 @@
 from std.math import sin, cos, pi, tan
+from layout import TileTensor
+from layout.layout import col_major, Layout, TensorLayout
 
 
 def deg_to_rad(degrees: Float32) -> Float32:
@@ -13,164 +15,183 @@ __enum VectorType:
     case homogeneous_3d
 
 
-struct Vector[D: DType, N: Int, V: VectorType](Movable, Writable):
-    comptime Scalar = Scalar[Self.D]
-    var _data: Array[Self.Scalar, Self.N]
+struct Vector[dtype: DType, size: Int, vector_type: VectorType](
+    Movable, Writable
+):
+    comptime _layout = col_major[Self.size]()
+    comptime LayoutType = type_of(Self._layout)
+    comptime T = Scalar[Self.dtype]
 
-    def __init__(out self, *values: Self.Scalar):
-        self._data = Array[Self.Scalar, Self.N]()
+    var _storage: Array[Self.T, Self.size]
+
+    def __init__(out self, *values: Self.T):
+        self._storage = Array[Self.T, Self.size](uninitialized=True)
         for i in range(len(values)):
-            self._data[i] = values[i]
+            self._storage[i] = values[i]
 
     def __init__[
         *, __literal_size__: Int
     ](
-        out self: Vector[Self.D, __literal_size__, Self.V],
-        var *elems: Self.Scalar,
+        out self: Vector[Self.dtype, __literal_size__, Self.vector_type],
+        var *elems: Self.T,
         __list_literal__: NoneType = None,
     ):
-        self._data = Array[Self.Scalar, __literal_size__]()
+        self._storage = Array[Self.T, __literal_size__](uninitialized=True)
         for i in range(__literal_size__):
-            self._data[i] = elems[i]
+            self._storage[i] = elems[i]
 
-    def __init__(
-        out self, *, filled: Self.Scalar = 0, uninitialized: Bool = False
-    ):
+    def __init__(out self, *, filled: Self.T = 0, uninitialized: Bool = False):
         if uninitialized:
-            self._data = Array[Self.Scalar, Self.N](uninitialized=True)
+            self._storage = Array[Self.T, Self.size](uninitialized=True)
         else:
-            self._data = Array[Self.Scalar, Self.N](fill=filled)
+            self._storage = Array[Self.T, Self.size](fill=filled)
 
-    def __getitem__(
-        ref self, index: Int32
-    ) -> ref[origin_of(self._data)] Self.Scalar:
-        return self._data[index]
+    def write_to(self, mut writer: Some[Writer]):
+        writer.write("Vector(")
+        for i in range(len(self._storage)):
+            writer.write(String(self._storage[i]))
+            if i < len(self._storage) - 1:
+                writer.write(", ")
+        writer.write(")")
+
+    def __getitem__(ref self, index: Int32) -> ref[self._storage] Self.T:
+        return self._storage[index]
 
     def x(
         ref self,
-    ) -> ref[origin_of(self._data)] Self.Scalar where (
-        Self.V != VectorType.generic
-    ):
-        return self._data[0]
+    ) -> ref[self._storage] Self.T where Self.vector_type != VectorType.generic:
+        return self._storage[0]
 
     def y(
         ref self,
-    ) -> ref[origin_of(self._data)] Self.Scalar where (
-        Self.V != VectorType.generic
-    ):
-        return self._data[1]
+    ) -> ref[self._storage] Self.T where Self.vector_type != VectorType.generic:
+        return self._storage[1]
 
     def z(
         ref self,
-    ) -> ref[origin_of(self._data)] Self.Scalar where (
-        Self.V != VectorType.generic
-        or Self.V == VectorType.cartesian_3d
-        or Self.V == VectorType.homogeneous_3d
+    ) -> ref[self._storage] Self.T where (
+        Self.vector_type != VectorType.generic
+        or Self.vector_type == VectorType.cartesian_3d
+        or Self.vector_type == VectorType.homogeneous_3d
     ):
-        return self._data[2]
+        return self._storage[2]
 
-    def w(ref self) -> ref[origin_of(self._data)] Self.Scalar:
-        comptime match Self.V:
+    def w(ref self) -> ref[self._storage] Self.T:
+        comptime match Self.vector_type:
             case VectorType.homogeneous_2d:
-                return self._data[2]
+                return self._storage[2]
             case VectorType.homogeneous_3d:
-                return self._data[3]
+                return self._storage[3]
             case _:
                 comptime assert False, "Invalid vector type"
 
-    def unsafe_ptr(ref self) -> Pointer[Self.Scalar, origin_of(self._data)]:
-        return self._data.unsafe_ptr()
+    def unsafe_ptr(ref self) -> Pointer[Self.T, origin_of(self._storage)]:
+        return self._storage.unsafe_ptr()
 
-    def unsafe_load(ref self) -> SIMD[Self.Scalar.dtype, Self.N]:
-        return self.unsafe_ptr().unsafe_load[width=Self.N]()
-
-    def dot(self, other: SIMD[Self.Scalar.dtype, Self.N]) -> Self.Scalar:
-        return (self.unsafe_load() * other).reduce_add()
-
-    def dot(self, other: Self) -> Self.Scalar:
-        return self.dot(other.unsafe_load())
+    def tensor(
+        ref self,
+    ) -> TileTensor[Self.T.dtype, Self.LayoutType, origin_of(self._storage)]:
+        return TileTensor(self._storage, Self._layout)
 
 
-comptime IndexVector3d = Vector[Int32.dtype, 3, VectorType.generic]
-comptime HomogenousVector4d = Vector[
-    Float32.dtype, 4, VectorType.homogeneous_3d
-]
+comptime IndexVector3d = Vector[Int32.dtype, 3, .generic]
+comptime HomogenousVector4d = Vector[Float32.dtype, 4, .homogeneous_3d]
 
 
-comptime Column[D: DType, N: Int] = Vector[D, N, VectorType.generic]
+comptime Column[dtype: DType, size: Int] = Vector[dtype, size, .generic]
 
 
-struct Matrix4x4(Movable, Writable):
-    comptime Column4d = Column[Float32.dtype, 4]
-    var matrix: Array[Self.Column4d, 4]
+struct Matrix[width: Int, height: Int](Movable, Writable):
+    comptime T = Float32
+    comptime _layout = col_major[Self.width, Self.height]()
+    comptime LayoutType = type_of(Self._layout)
+    comptime ColumnType = Column[Self.T.dtype, Self.height]
+    var _storage: Array[Self.T, Self.width * Self.height]
 
     def __init__(
         out self,
-        var v1: Self.Column4d,
-        var v2: Self.Column4d,
-        var v3: Self.Column4d,
-        var v4: Self.Column4d,
+        var *v: Self.ColumnType,
     ):
-        self.matrix = [v1^, v2^, v3^, v4^]
+        self._storage = Array[Self.T, Self.width * Self.height](
+            uninitialized=True
+        )
+
+        def init_elt(idx: Int, var elt: Self.ColumnType) {ref}:
+            self._storage.unsafe_ptr().unsafe_store[width=Self.height](
+                offset=idx * Self.height,
+                val=elt.unsafe_ptr().unsafe_load[width=Self.height](),
+            )
+
+        v^.consume_elements(init_elt)
 
     def __init__(
         out self,
-        var *elems: Float32,
+        var *elems: Self.T,
+        diagonal: Bool = False,
         __list_literal__: NoneType = None,
     ):
-        self.matrix = Array[Self.Column4d, 4](uninitialized=True)
-        # column major order
-        comptime for j in range(4):
-            comptime for i in range(4):
-                self.matrix[Int32(i)][Int32(j)] = elems[Int(i * 4 + j)]
+        self._storage = Array[Self.T, Self.width * Self.height](
+            uninitialized=True
+        )
+        var tensor = self.tensor()
+        if diagonal:
+            var min_dim = min(Self.width, Self.height, len(elems))
+            assert len(elems) == min_dim
+            for i in range(min_dim):
+                tensor[i, i] = elems[i]
+        else:
+            for i in range(len(elems)):
+                tensor[i, i] = elems[i]
+
+    def __init__(out self, *, eye: Bool = True):
+        assert eye, "Only eye initialization is supported for matrices"
+        self._storage = Array[Self.T, Self.width * Self.height](fill=0)
+        var min_dim = min(Self.width, Self.height)
+        for i in range(min_dim):
+            self._storage[i * Self.width + i] = 1
+
+    def __init__(out self, *, filled: Self.T = 0):
+        self._storage = Array[Self.T, Self.width * Self.height](fill=filled)
+
+    def __init__(out self, *, uninitialized: Bool = False):
+        self._storage = Array[Self.T, Self.width * Self.height](
+            uninitialized=uninitialized
+        )
+
+    def tensor(
+        ref self,
+    ) -> TileTensor[Self.T.dtype, Self.LayoutType, origin_of(self._storage)]:
+        return TileTensor(self._storage, Self._layout)
 
     @staticmethod
-    def eye(
-        d0: Float32 = 1, d1: Float32 = 1, d2: Float32 = 1, d3: Float32 = 1
-    ) -> Self:
-        return Self([d0, 0, 0, 0, 0, d1, 0, 0, 0, 0, d2, 0, 0, 0, 0, d3])
+    def eye() -> Self:
+        return Self(eye=True)
 
     @staticmethod
     def zero() -> Self:
-        return Self.filled(0)
-
-    @staticmethod
-    def filled(value: Float32) -> Self:
-        return Self(
-            v1=Self.Column4d(filled=value),
-            v2=Self.Column4d(filled=value),
-            v3=Self.Column4d(filled=value),
-            v4=Self.Column4d(filled=value),
-        )
-
-    @staticmethod
-    def unsafe_init() -> Self:
-        return Self(
-            v1=Self.Column4d(uninitialized=True),
-            v2=Self.Column4d(uninitialized=True),
-            v3=Self.Column4d(uninitialized=True),
-            v4=Self.Column4d(uninitialized=True),
-        )
+        return Self(filled=0)
 
     @staticmethod
     def translation(tx: Float32, ty: Float32, tz: Float32) -> Self:
         var mat = Self.eye()
-        mat[0][3] = tx
-        mat[1][3] = ty
-        mat[2][3] = tz
+        var t = mat.tensor()
+        t[3, 0] = tx
+        t[3, 1] = ty
+        t[3, 2] = tz
         return mat^
 
     @staticmethod
     def scale(sx: Float32, sy: Float32, sz: Float32) -> Self:
-        var mat = Self.eye(sx, sy, sz)
+        var mat = Self(sx, sy, sz, 1, diagonal=True)
         return mat^
 
     @staticmethod
     def rotation_x(radians: Float32) -> Self:
-        var mat = Self.eye(d1=-sin(radians), d2=0)
-        mat[0][1] = cos(radians)
-        mat[0][2] = sin(radians)
-        mat[1][2] = cos(radians)
+        var mat = Self(0, -sin(radians), 0, 1, diagonal=True)
+        var t = mat.tensor()
+        t[0, 1] = cos(radians)
+        t[0, 2] = sin(radians)
+        t[1, 2] = cos(radians)
         return mat^
 
     @staticmethod
@@ -179,9 +200,10 @@ struct Matrix4x4(Movable, Writable):
 
     @staticmethod
     def rotation_y(radians: Float32) -> Self:
-        var mat = Self.eye(d0=cos(radians), d2=cos(radians))
-        mat[2][0] = sin(radians)
-        mat[0][2] = -sin(radians)
+        var mat = Self(cos(radians), 0, cos(radians), 1, diagonal=True)
+        var t = mat.tensor()
+        t[2, 0] = sin(radians)
+        t[0, 2] = -sin(radians)
         return mat^
 
     @staticmethod
@@ -190,9 +212,10 @@ struct Matrix4x4(Movable, Writable):
 
     @staticmethod
     def rotation_z(radians: Float32) -> Self:
-        var mat = Self.eye(d0=cos(radians), d1=cos(radians))
-        mat[0][1] = -sin(radians)
-        mat[1][0] = sin(radians)
+        var mat = Self(cos(radians), cos(radians), 0, 1, diagonal=True)
+        var t = mat.tensor()
+        t[1, 0] = -sin(radians)
+        t[0, 1] = sin(radians)
         return mat^
 
     @staticmethod
@@ -210,14 +233,14 @@ struct Matrix4x4(Movable, Writable):
         right: Float32,
     ) -> Self:
         var mat = Self.eye()
-        mat[0][0] = 2 / (right - left)
-        mat[3][0] = -((right + left) / (right - left))
-        mat[0][1] = 2 / (top - bottom)
-        mat[2][1] = -((top + bottom) / (top - bottom))
-        mat[10] = -2 / (far - near)
-        mat[11] = -((far + near) / (far - near))
-        mat[14] = -1
-        mat[15] = 0
+        var t = mat.tensor()
+        t[0][0] = 2 / (right - left)
+        t[1][1] = 2 / (top - bottom)
+        t[2][2] = -2 / (far - near)
+        t[2][3] = -1
+        t[3][0] = -((right + left) / (right - left))
+        t[3][1] = -((top + bottom) / (top - bottom))
+        t[3][2] = -((far + near) / (far - near))
         return mat^
 
     @staticmethod
@@ -233,14 +256,15 @@ struct Matrix4x4(Movable, Writable):
         assert right != left
         assert top != bottom
         var mat = Self.eye()
-        mat[0][0] = 2 * near / (right - left)
-        mat[2] = (right + left) / (right - left)
-        mat[5] = 2 * near / (top - bottom)
-        mat[6] = (top + bottom) / (top - bottom)
-        mat[10] = -(far + near) / (far - near)
-        mat[11] = -(2 * far * near) / (far - near)
-        mat[14] = -1
-        mat[15] = 0
+        var t = mat.tensor()
+        t[0][0] = 2 * near / (right - left)
+        t[1][1] = 2 * near / (top - bottom)
+        t[2][0] = (right + left) / (right - left)
+        t[2][1] = (top + bottom) / (top - bottom)
+        t[2][2] = -(far + near) / (far - near)
+        t[2][3] = -1
+        t[3][2] = -(2 * far * near) / (far - near)
+        t[3][3] = 0
         return mat^
 
     @staticmethod
@@ -253,13 +277,15 @@ struct Matrix4x4(Movable, Writable):
     ) -> Self:
         assert aspect_ratio != 0
         var mat = Self.eye()
+        var t = mat.tensor()
         var c = 1 / tan(fov_radians)
-        mat[0] = c / aspect_ratio
-        mat[5] = c
-        mat[10] = (far + near) / (far - near)
-        mat[11] = (2 * far * near) / (far - near)
-        mat[14] = -1
-        mat[15] = 0
+
+        t[0][0] = c / aspect_ratio
+        t[1][1] = c
+        t[2][2] = (far + near) / (far - near)
+        t[2][3] = -1
+        t[3][2] = (2 * far * near) / (far - near)
+        t[3][3] = 0
         return mat^
 
     @staticmethod
@@ -279,32 +305,35 @@ struct Matrix4x4(Movable, Writable):
 
     def __getitem__(
         ref self, index: Int32
-    ) -> ref[origin_of(self.matrix)] Self.Column4d:
-        return self.matrix[index]
+    ) -> ref[origin_of(self._storage)] Self.T:
+        return self._storage[index]
 
-    def __mul__(self, other: Self) -> Self:
-        var a = self.matrix.unsafe_ptr().unsafe_load[width=4]()
-        var b = other.matrix.unsafe_ptr().unsafe_load[width=4]()
-        var c = a * b
+    # def __mul__(self, other: Self) -> Self:
+    #     var a = self.unroll()
+    #     var b = other.unroll()
+    #     var c = a.unsafe_load[width=16]() * b.unsafe_load[width=16]()
 
-        var result = Self.unsafe_init()
-        result.matrix.unsafe_ptr().unsafe_store(c)
-        return result^
+    #     var result = Self.unsafe_init()
+    #     result.unroll().unsafe_store(c)
+    #     return result^
 
-    def __mul__(self, other: HomogenousVector4d) -> HomogenousVector4d:
-        var a = self.matrix.unsafe_ptr()
-        var b = other.unsafe_load()
+    # def __mul__(self, other: HomogenousVector4d) -> HomogenousVector4d:
+    #     var a = self.unroll()
+    #     var b = other.unsafe_load()
+    #     var result = HomogenousVector4d(filled=0)
+    #     var ptr = result.unsafe_ptr()
 
-        var result = HomogenousVector4d(uninitialized=True)
-        var c = result.unsafe_ptr()
-        comptime for offset in range(0, b.length):
-            var col = a.unsafe_load[width=4](offset=offset * 4) * b
-            c.unsafe_store(offset=offset, val=col.reduce_add())
+    #     comptime for idx in range(0, b.length):
+    #         var column = a.unsafe_load[width=4](offset=Int32(idx) * 4)
+    #         ptr.unsafe_store(
+    #             ptr.unsafe_load[width=4]()
+    #             + column * SIMD[Float32.dtype, 4](b[idx])
+    #         )
 
-        return result^
+    #     return result^
 
 
-comptime Matrix = Matrix4x4
+comptime Matrix4x4 = Matrix[4, 4]
 comptime Position = HomogenousVector4d
 
 
