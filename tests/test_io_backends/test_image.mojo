@@ -20,7 +20,7 @@ def test_image_init_from_list() raises:
 
 def test_image_init_from_ptr() raises:
     var elements: List[UInt8] = [1, 2, 3, 4, 5, 6]
-    var ptr = elements.unsafe_ptr().unsafe_origin_cast[MutExternalOrigin]()
+    var ptr = elements.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
     var image = Image(ptr, 6, 6)
     assert_equal(image.w, 6)
     assert_equal(image.h, 1)

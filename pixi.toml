@@ -24,16 +24,19 @@ version = "0.0.1"
 backend = { name = "pixi-build-mojo", version = "0.1.*" }
 
 [package.host-dependencies]
-mav = "==0.0.5.dev4"
-mojo = "==1.0.0b1"
+#mav = "==0.0.5.dev4"
+max = "==27.1.0.dev2026121809"
+mojo = "==1.4.0.dev2026121809"
 
 [package.build-dependencies]
-mav = "==0.0.5.dev4"
-mojo = "==1.0.0b1"
+#mav = "==0.0.5.dev4"
+max = "==27.1.0.dev2026121809"
+mojo = "==1.4.0.dev2026121809"
 
 [package.run-dependencies]
-mav = "==0.0.5.dev4"
-mojo = "==1.0.0b1"
+#mav = "==0.0.5.dev4"
+max = "==27.1.0.dev2026121809"
+mojo = "==1.4.0.dev2026121809"
 
 [dependencies]
 # Static version pin for now since Mojo nightly has high churn.
@@ -41,6 +44,7 @@ pre-commit = ">=4.5.0,<5"
 git = ">=2.53.0"
 openssh = ">=9.0"
 pillow = ">=10.0"
+ffmpeg = { version = "==8.0.1", build = "*lgpl*" }
 
 # Used for building cairo (source) and its perf suite.
 meson = ">=1.4"
@@ -59,8 +63,10 @@ openh264 = "==2.6.0"
 
 # MAV is pinned to mojo 0.26.2.x; keep it out of `stdlib-dev` (nightly mojo-compiler).
 [feature.mav.dependencies]
-mav = "==0.0.5.dev4"
-mojo = "==1.0.0b1"
+#mav = "==0.0.5.dev4"
+max = "==27.1.0.dev2026121809"
+mojo = "==1.4.0.dev2026121809"
+ffmpeg = { version = "==8.0.1", build = "*lgpl*" }
 
 # Manim Community (Python) for reference renders / examples — use: pixi run -e manim <cmd>
 # Note: conda-forge often resolves ffmpeg *lgpl*, which has no libx264. Default output uses
@@ -87,7 +93,7 @@ PKG_CONFIG_PATH = "$CAIRO_PREFIX/lib/pkgconfig:$PKG_CONFIG_PATH"
 LD_LIBRARY_PATH = "$CAIRO_PREFIX/lib:$LD_LIBRARY_PATH"
 LIBRARY_PATH = "$CAIRO_PREFIX/lib:$CONDA_PREFIX/lib:$LIBRARY_PATH"
 CPPFLAGS = "-I$CAIRO_PREFIX/include/cairo"
-MAV_INCLUDES = " -I . -I third_party/NuMojo"
+MAV_INCLUDES = " -I . -I third_party/mav"
 MAV_LINKERS = " -Xlinker -lavutil -Xlinker -lavcodec -Xlinker -lswresample -Xlinker -lswscale -Xlinker -lavformat -Xlinker -lm"
 MOJO_COMPILE_FLAGS = "$MAV_LINKERS $MAV_INCLUDES"
 MOJO_ENABLE_STACK_TRACE_ON_ERROR="1"
@@ -161,7 +167,7 @@ cmd = "bash test_pixman_cairo/run_test_draw_vector_basic.sh"
 depends-on = [ "install_pre_commit_hooks", "generate_test_videos" ]
 
 [tasks.package]
-cmd = "mojo package $MAV_INCLUDES momanim"
+cmd = "pixi run mojo precompile $MAV_INCLUDES momanim -o momanim.mojoc"
 depends-on = [ "configure" ]
 
 [tasks.build]

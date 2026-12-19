@@ -121,6 +121,6 @@ def test_video_write() raises:
 
 
 def main() raises:
-    test_video_write()
+    # test_video_write()
     # NOTE: valgrind should produce max 242 blocks.
-    # TestSuite.discover_tests[__functions_in_module()]().run()
+    TestSuite.discover_tests[__functions_in_module()]().run()

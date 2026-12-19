@@ -5,7 +5,7 @@ from std.testing.suite import TestSuiteReport, TestReport, TestResult
 from std.reflection import call_location
 from std.pathlib import Path
 from std.time import perf_counter_ns
-from std.algorithm.functional import sync_parallelize
+from max.algorithm.functional import sync_parallelize
 
 
 comptime TEST_DIR = Path("tests")

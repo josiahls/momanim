@@ -1,5 +1,4 @@
 from std.testing import TestSuite, assert_equal
-from std.memory import memset
 from std.itertools import count
 from std.pathlib import Path
 import std.os
@@ -15,6 +14,8 @@ from std.ffi import (
 )
 from std.sys._libc_errno import ErrNo
 
+from std.memory.alloc import unsafe_alloc
+from mav._clib import OptionalOpaquePointer
 from mav.ffmpeg.avcodec.packet import AVPacket
 from mav.ffmpeg.avutil.avutil import AV_NOPTS_VALUE
 from mav.ffmpeg.avcodec.codec_id import AVCodecID
@@ -64,7 +65,7 @@ from mav.ffmpeg import swscale
 from mav.ffmpeg import swrsample
 from mav.ffmpeg.swrsample import SwrContext
 from std.utils import StaticTuple
-from momanim.io_backends.mav.utils import convert_format
+from momanim.io_backends.mav.utils import convert_format, Ptr
 from std.logger.logger import Logger, Level, DEFAULT_LEVEL
 
 from momanim.io_backends.video import Video
@@ -73,10 +74,9 @@ comptime STREAM_FRAME_RATE = 25
 comptime STREAM_DURATION = 10.0
 
 from momanim.constants import ColorSpace
-from mav._clib import CPointer, MutCPointer, ImmutCPointer
 
 
-comptime _logger = Logger[level=Level.DEBUG]()
+comptime _logger = Logger[level=Level.debug]()
 
 
 @always_inline
@@ -89,21 +89,22 @@ def alloc_frame(
     pix_fmt: AVPixelFormat.ENUM_DTYPE,
     width: c_int,
     height: c_int,
-) raises -> UnsafePointer[AVFrame, MutExternalOrigin]:
-    var frame = avutil.av_frame_alloc().value()
+) raises -> Ptr[AVFrame]:
+    var frame = avutil.av_frame_alloc()
+    if not frame:
+        raise Error("Failed to allocate frame")
+    frame.value()[].format = pix_fmt
+    frame.value()[].width = width
+    frame.value()[].height = height
 
-    frame[].format = pix_fmt
-    frame[].width = width
-    frame[].height = height
-
-    ret = avutil.av_frame_get_buffer(frame, 0)
+    var ret = avutil.av_frame_get_buffer(frame, 0)
     _check(ret, "Failed to allocate frame buffer: {}")
 
     return frame
 
 
 struct VideoData(Copyable, Movable):
-    var data: List[UnsafePointer[c_uchar, MutAnyOrigin]]
+    var data: List[Pointer[c_uchar, MutUntrackedOrigin]]
     var width: c_int
     var height: c_int
     var linesizes: List[c_int]
@@ -117,21 +118,19 @@ struct VideoData(Copyable, Movable):
         self.linesizes = List[c_int]()
         self.format = AVPixelFormat.AV_PIX_FMT_NONE._value
         self.n_color_spaces = 0
-        self.data = List[UnsafePointer[c_uchar, MutAnyOrigin]]()
+        self.data = List[Pointer[c_uchar, MutUntrackedOrigin]]()
         self.n_frames = 0
 
 
 def decode_packet(
-    oc: UnsafePointer[AVFormatContext, MutExternalOrigin],
-    mut video_codec_ctx: UnsafePointer[AVCodecContext, MutExternalOrigin],
-    packet: UnsafePointer[AVPacket, MutExternalOrigin],
-    mut frame: UnsafePointer[AVFrame, MutExternalOrigin],
+    oc: Ptr[AVFormatContext],
+    mut video_codec_ctx: Ptr[AVCodecContext],
+    packet: Ptr[AVPacket],
+    mut frame: Ptr[AVFrame],
     mut video: Video[c_uchar.dtype],
-    mut sws_ctx: UnsafePointer[MutCPointer[SwsContext], MutExternalOrigin],
+    mut sws_ctx: Ptr[SwsContext],
 ) raises -> c_int:
-    var ret = avcodec.avcodec_send_packet(
-        video_codec_ctx, packet.as_immutable()
-    )
+    var ret = avcodec.avcodec_send_packet(video_codec_ctx, packet.as_imm())
     if ret < 0:
         raise Error("Failed to send packet: {}".format(avutil.av_err2str(ret)))
 
@@ -141,12 +140,13 @@ def decode_packet(
             break
         _check(ret, "Failed to receive frame: {}")
 
-        if frame[].format != AVPixelFormat.AV_PIX_FMT_RGBA._value:
+        ref f = frame.value()[]
+        if f.format != AVPixelFormat.AV_PIX_FMT_RGBA._value:
             # TODO: Move out of the hot loop tbh.
             var tmp_frame = alloc_frame(
                 pix_fmt=AVPixelFormat.AV_PIX_FMT_RGBA._value,
-                width=frame[].width,
-                height=frame[].height,
+                width=f.width,
+                height=f.height,
             )
             ret = avutil.av_frame_make_writable(tmp_frame)
             _check(ret, "Failed to make tmp frame writable: {}")
@@ -155,8 +155,7 @@ def decode_packet(
                 src_frame=frame,
                 dst_frame=tmp_frame,
                 sws_ctx=sws_ctx,
-                enc=video_codec_ctx,
-                src_format=frame[].format,
+                src_format=f.format,
                 dst_format=AVPixelFormat.AV_PIX_FMT_RGBA._value,
             )
             # TODO: I hate it. I hate it so much. We are copying data
@@ -166,19 +165,17 @@ def decode_packet(
             # to free the frame. The alternative, I think, is to allocate the
             # tmp frame via mojo. I'm not sure what complexity there will be in
             # this however since FFmpeg knows the internals better than me.
+            ref tf = tmp_frame.value()[]
             video.steal_frame(
-                tmp_frame[].data.unsafe_ptr(),
-                Int(tmp_frame[].linesize[0]),
+                tf.data.unsafe_ptr(),
+                Int(tf.linesize[0]),
                 copy=True,
             )
-            var tmp_ptr = alloc[UnsafePointer[AVFrame, MutExternalOrigin]](1)
-            tmp_ptr[] = tmp_frame
-            avutil.av_frame_free(tmp_ptr)
-            tmp_ptr.free()
+            avutil.av_frame_free(Pointer(to=tmp_frame))
         else:
             video.steal_frame(
-                frame[].data.unsafe_ptr(),
-                Int(frame[].linesize[0]),
+                f.data.unsafe_ptr(),
+                Int(f.linesize[0]),
                 copy=True,
             )
 
@@ -192,46 +189,51 @@ def video_read[
         raise Error("File does not exist: {}".format(path))
 
     _logger.info("Reading video from path: ", path)
-    var packet = avcodec.av_packet_alloc().value()
-    var oc = alloc[MutCPointer[AVFormatContext]](1)
-    oc[] = MutCPointer[AVFormatContext]()
+    var packet = avcodec.av_packet_alloc()
+    if not packet:
+        raise Error("Failed to allocate packet")
+    var oc = unsafe_alloc[
+        Optional[Pointer[AVFormatContext, MutUntrackedOrigin]]
+    ](1)
+    oc[] = None
     var path_copy = String(path).copy()
-    var ret = c_int(0)
+    var ret: c_int
     _check(
         avformat.avformat_open_input(
             s=oc, url=path_copy, fmt=None, options=None
         ),
         "Failed to open input: {}",
     )
-    var videos = List[Video[c_uchar.dtype]](capacity=Int(oc[][].nb_streams))
+    var videos = List[Video[c_uchar.dtype]](capacity=Int(oc[][][].nb_streams))
     _check(
         avformat.avformat_find_stream_info(ic=oc[], options=None),
         "Failed to find stream info: {}",
     )
 
-    var video_stream_mapping = List[Int](capacity=Int(oc[][].nb_streams))
-    print("Number of streams: {}".format(oc[][].nb_streams))
-    for i in range(oc[][].nb_streams):
-        var in_stream = oc[][].streams[i]
-        var codecpar = in_stream[].codecpar
-        if codecpar[].codec_type == AVMediaType.AVMEDIA_TYPE_VIDEO._value:
+    var video_stream_mapping = List[Int](capacity=Int(oc[][][].nb_streams))
+    print("Number of streams: {}".format(oc[][][].nb_streams))
+    for i in range(oc[][][].nb_streams):
+        var in_stream = oc[][][].streams[][unsafe_offset=i]
+        var codecpar = in_stream[][].codecpar
+        if codecpar[][].codec_type == AVMediaType.AVMEDIA_TYPE_VIDEO._value:
             _logger.info("Found video stream: {}".format(i))
             video_stream_mapping.append(Int(i))
 
     for i in video_stream_mapping:
-        var video_stream = oc[][].streams[i]
-        var video_codec_id = video_stream[].codecpar[].codec_id
+        var video_stream = oc[][][].streams[][unsafe_offset=i]
+        var video_codec_id = video_stream[][].codecpar[][].codec_id
         var video_codec = avcodec.avcodec_find_decoder(video_codec_id)
-        var video_codec_ctx = avcodec.avcodec_alloc_context3(video_codec).take()
-        var sws_ctx = alloc[UnsafePointer[SwsContext, MutExternalOrigin]](1)
-        sws_ctx[] = UnsafePointer[SwsContext, MutExternalOrigin]()
+        var video_codec_ctx = avcodec.avcodec_alloc_context3(video_codec)
+        if not video_codec_ctx:
+            raise Error("Failed to allocate codec context")
+        var sws_ctx: Ptr[SwsContext] = None
         var video = Video[c_uchar.dtype]()
 
         # Copy codec parameters (including extradata/SPS/PPS for H.264) from stream.
         # Required for MP4/AVCC format; without this the decoder expects Annex B start codes.
         _check(
             avcodec.avcodec_parameters_to_context(
-                video_codec_ctx, video_stream[].codecpar
+                video_codec_ctx, video_stream[][].codecpar
             ),
             "Failed to copy codec parameters: {}",
         )
@@ -240,12 +242,13 @@ def video_read[
             avcodec.avcodec_open2(video_codec_ctx, video_codec),
             "Failed to open video codec: {}",
         )
-        video.w = UInt(video_stream[].codecpar[].width)
-        video.h = UInt(video_stream[].codecpar[].height)
+        video.w = UInt(video_stream[][].codecpar[][].width)
+        video.h = UInt(video_stream[][].codecpar[][].height)
         video.color_space = ColorSpace.RGBA_32
         video.ch = UInt(4)
-        frame = alloc_frame(
-            pix_fmt=video_codec_ctx[].pix_fmt,
+        ref vctx = video_codec_ctx.value()[]
+        var frame = alloc_frame(
+            pix_fmt=vctx.pix_fmt,
             width=c_int(video.w),
             height=c_int(video.h),
         )
@@ -259,8 +262,9 @@ def video_read[
                 break
             _check(ret, "Failed to read frame: {}")
 
-            if Int(packet[].stream_index) in video_stream_mapping:
-                var pkt_ret = decode_packet(
+            ref pkt = packet.value()[]
+            if Int(pkt.stream_index) in video_stream_mapping:
+                var _ = decode_packet(
                     oc[], video_codec_ctx, packet, frame, video, sws_ctx
                 )
 
@@ -268,25 +272,14 @@ def video_read[
             if ret < 0:
                 break
 
-        if sws_ctx[]:
-            swscale.sws_freeContext(sws_ctx[])
-            sws_ctx[] = UnsafePointer[SwsContext, MutExternalOrigin]()
-        sws_ctx.free()
+        if sws_ctx:
+            swscale.sws_freeContext(sws_ctx)
         videos.append(video^)
 
-        var enc_ptr = alloc[UnsafePointer[AVCodecContext, MutExternalOrigin]](1)
-        enc_ptr[] = video_codec_ctx
-        avcodec.avcodec_free_context(enc_ptr)
-        enc_ptr.free()
-        var frame_ptr = alloc[UnsafePointer[AVFrame, MutExternalOrigin]](1)
-        frame_ptr[] = frame
-        avutil.av_frame_free(frame_ptr)
-        frame_ptr.free()
+        avcodec.avcodec_free_context(Pointer(to=video_codec_ctx))
+        avutil.av_frame_free(Pointer(to=frame))
 
-    var pkt_ptr = alloc[UnsafePointer[AVPacket, MutExternalOrigin]](1)
-    pkt_ptr[] = packet
-    avcodec.av_packet_free(pkt_ptr)
-    pkt_ptr.free()
+    avcodec.av_packet_free(Pointer(to=packet))
     avformat.avformat_close_input(oc)
-    oc.free()
+    oc.unsafe_free()
     return videos^

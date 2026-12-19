@@ -1,85 +1,74 @@
-from momanim.stdlib_extensions import Enumable
-from momanim.typing import Vector3D
+# from momanim.typing import Vector3D
 from std.math import pi, tau
 
 
-struct ColorSpace(Enumable):
-    comptime dtype = Int
-    var value: Self.dtype
+enum ColorSpace(Equatable, Movable, Writable):
+    case UNSPECIFIED
 
-    comptime UNSPECIFIED = Self(0)
-
-    comptime RGB_24 = Self(1)
+    case RGB_24
     """Packed RGB 8:8:8, 24bpp, RGBRGB...
     """
-    comptime RGBA_32 = Self(2)
+    case RGBA_32
     """Packed RGBA 8:8:8:8, 32bpp, RGBARGBA...
 
     Contiains an alpha channel.
 
     Default for `momanim`. 
     """
-    comptime YUV_420P = Self(3)
+    case YUV_420P
     """Planar YUV 4:2:0, 12bpp, (1 Cr & Cb sample per 2x2 Y samples).
     
     Defualt in ffmpeg (at least their examples)
     - https://ffmpeg.org//doxygen/trunk/pixfmt_8h.html#a9a8e335cf3be472042bc9f0cf80cd4c5
     """
-    comptime RGB_8 = Self(4)
+    case RGB_8
     """Packed RGB 8:8:8, 24bpp, RGBRGB...
     """
-    comptime GREY_8 = Self(5)
+    case GREY_8
     """8 bits, 1 channel, 8bpp, Y...
     """
-
-    @implicit
-    def __init__(out self, value: Self.dtype):
-        self.value = value
-
-    def __init__(out self, enum: Self):
-        self.value = enum.value
 
 
 comptime DEFAULT_COLOR_SPACE = ColorSpace.RGBA_32
 
 
-comptime ORIGIN: Vector3D = [0.0, 0.0, 0.0]
-"""The center of the coordinate system."""
+# comptime ORIGIN: Vector3D = [0.0, 0.0, 0.0]
+# """The center of the coordinate system."""
 
-comptime UP: Vector3D = [0.0, 1.0, 0.0]
-"""One unit step in the positive Y direction."""
+# comptime UP: Vector3D = [0.0, 1.0, 0.0]
+# """One unit step in the positive Y direction."""
 
-comptime DOWN: Vector3D = [0.0, -1.0, 0.0]
-"""One unit step in the negative Y direction."""
+# comptime DOWN: Vector3D = [0.0, -1.0, 0.0]
+# """One unit step in the negative Y direction."""
 
-comptime RIGHT: Vector3D = [1.0, 0.0, 0.0]
-"""One unit step in the positive X direction."""
+# comptime RIGHT: Vector3D = [1.0, 0.0, 0.0]
+# """One unit step in the positive X direction."""
 
-comptime LEFT: Vector3D = [-1.0, 0.0, 0.0]
-"""One unit step in the negative X direction."""
+# comptime LEFT: Vector3D = [-1.0, 0.0, 0.0]
+# """One unit step in the negative X direction."""
 
-comptime IN: Vector3D = [0.0, 0.0, -1.0]
-"""One unit step in the negative Z direction."""
+# comptime IN: Vector3D = [0.0, 0.0, -1.0]
+# """One unit step in the negative Z direction."""
 
-comptime OUT: Vector3D = [0.0, 0.0, 1.0]
-"""One unit step in the positive Z direction."""
+# comptime OUT: Vector3D = [0.0, 0.0, 1.0]
+# """One unit step in the positive Z direction."""
 
-# Geometry: axes
-comptime X_AXIS: Vector3D = [1.0, 0.0, 0.0]
-comptime Y_AXIS: Vector3D = [0.0, 1.0, 0.0]
-comptime Z_AXIS: Vector3D = [0.0, 0.0, 1.0]
+# # Geometry: axes
+# comptime X_AXIS: Vector3D = [1.0, 0.0, 0.0]
+# comptime Y_AXIS: Vector3D = [0.0, 1.0, 0.0]
+# comptime Z_AXIS: Vector3D = [0.0, 0.0, 1.0]
 
-# Geometry: useful abbreviations for diagonals
-comptime UL: Vector3D = UP + LEFT
-"""One step up plus one step left."""
+# # Geometry: useful abbreviations for diagonals
+# comptime UL: Vector3D = UP + LEFT
+# """One step up plus one step left."""
 
-comptime UR: Vector3D = UP + RIGHT
-"""One step up plus one step right."""
+# comptime UR: Vector3D = UP + RIGHT
+# """One step up plus one step right."""
 
-comptime DL: Vector3D = DOWN + LEFT
-"""One step down plus one step left."""
+# comptime DL: Vector3D = DOWN + LEFT
+# """One step down plus one step left."""
 
-comptime DR: Vector3D = DOWN + RIGHT
+# comptime DR: Vector3D = DOWN + RIGHT
 """One step down plus one step right."""
 
 # Geometry
