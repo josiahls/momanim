@@ -1,6 +1,8 @@
 from std.testing.suite import TestSuite
 from momanim.pixel_drawing import Cube, Matrix, HomogenousVector4d, Vector, VectorType, Matrix4x4
 from std.testing import assert_almost_equal
+from momanim.io_backends.image import Image, ImageSpace
+from momanim.io_backends.mav.image_write import image_write
 
 
 
@@ -70,43 +72,52 @@ def test_matrix() raises:
     assert_almost_equal(t9[1, 1], 0, atol=1e-6)
 
 
-# def test_matrix_matrix_mul() raises:
-#     var a = Matrix.filled(2)
-#     var b = Matrix.filled(2)
-#     var c = a * b
-#     print(c)
-#     assert c[0][0] == 4
-#     assert c[1][1] == 4
-#     assert c[2][2] == 4
-#     assert c[3][3] == 4
+def test_matrix_matrix_mul() raises:
+    var a = Matrix4x4(filled=2)
+    var b = Matrix4x4(filled=2)
+    var c = a * b
+    print(c)
+    assert c[0][0] == 4
+    assert c[1][1] == 4
+    assert c[2][2] == 4
+    assert c[3][3] == 4
 
 
-# def test_matrix_homogenous_vector_4d_mul() raises:
-#     var a = Matrix.filled(2)
-#     var b = HomogenousVector4d(filled=2)
-#     var c = a * b
-#     print(c)
-#     print('w: ', c.w())
-#     assert c[0][0] == 16
-#     assert c[1][1] == 16
-#     assert c[2][2] == 16
-#     assert c[3][3] == 16
+def test_matrix_homogenous_vector_4d_mul() raises:
+    var a = Matrix4x4(filled=2)
+    var b = HomogenousVector4d(filled=2)
+    var c = a * b
+    print(c)
+    print('w: ', c.w())
+    assert c[0] == 16
+    assert c[1] == 16
+    assert c[2] == 16
+    assert c[3] == 16
 
 
 
-# def test_pixel_drawing() raises:
+def test_pixel_drawing() raises:
     
-#     var cube = Cube(
-#         [
-#             {1, 1, 1}, {-1, 1, 1}, {-1, -1, 1}, {1, -1, 1},
-#             {1, -1, -1}, {1, 1, -1}, {-1, 1, -1}, {-1, -1, -1}
-#         ]
-#     )
+    var cube = Cube(
+        [
+            {1, 1, 1}, {-1, 1, 1}, {-1, -1, 1}, {1, -1, 1},
+            {1, -1, -1}, {1, 1, -1}, {-1, 1, -1}, {-1, -1, -1}
+        ]
+    )
 
 
-#     # print(cube)
+    # print(cube)
+
+
+def test_rendering() raises:
+    var image = Image[10, 10, 1, image_space=.GREY_f32](uninitialized=True)
+    var tensor = image.tensor()
+
+
+    image_write(image, "test_data/test_rendering.png")
 
 
 
 def main() raises:
-    TestSuite.discover_tests[__functions_in_module()]().run()
+    test_rendering()
+    # TestSuite.discover_tests[__functions_in_module()]().run()

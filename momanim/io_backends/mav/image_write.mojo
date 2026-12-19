@@ -17,10 +17,12 @@ from mav.ffmpeg.avutil.frame import AVFrame
 from mav.ffmpeg.avutil.error import AVERROR, AVERROR_EOF
 from mav.ffmpeg.avutil.pixfmt import AVPixelFormat
 from mav.ffmpeg.avutil.rational import AVRational
-from std.logger.logger import Logger, Level, DEFAULT_LEVEL
+from std.logger.logger import Logger, Level, default_level
 from mav.ffmpeg.avutil.pixfmt import AVColorRange, AVColorSpace
 from mav.ffmpeg.swscale.swscale import SwsContext
 from std.memory.alloc import unsafe_alloc
+from std.math import align_up
+from std.sys.info import size_of
 from mav._clib import OptionalOpaquePointer
 
 from momanim.io_backends.mav.utils import convert_format, Ptr, ImmPtr
@@ -29,7 +31,7 @@ from momanim.io_backends.image import Image
 
 from momanim.constants import ColorSpace
 
-comptime _logger = Logger[level=DEFAULT_LEVEL]()
+comptime _logger = Logger[level=default_level]()
 
 
 @always_inline
@@ -101,7 +103,7 @@ def get_pix_fmt_from_extension(
         raise Error("Unsupported extension: ", extension)
 
 
-def image_write(image: Image[c_uchar.dtype], path: Path) raises:
+def image_write(image: Image, path: Path) raises:
     """Saves an image to a file.
 
     Args:
@@ -128,16 +130,29 @@ def image_write(image: Image[c_uchar.dtype], path: Path) raises:
     ref ctx = context.value()[]
     ctx.time_base = AVRational(num=1, den=25)
     var from_fmt: AVPixelFormat.ENUM_DTYPE
-    if image.color_space == ColorSpace.RGB_24:
-        from_fmt = AVPixelFormat.AV_PIX_FMT_RGB24._value
-    elif image.color_space == ColorSpace.RGBA_32:
-        from_fmt = AVPixelFormat.AV_PIX_FMT_RGBA._value
-    elif image.color_space == ColorSpace.YUV_420P:
-        from_fmt = AVPixelFormat.AV_PIX_FMT_YUV420P._value
-    elif image.color_space == ColorSpace.GREY_8:
-        from_fmt = AVPixelFormat.AV_PIX_FMT_GRAY8._value
-    else:
-        raise Error("Unsupported color space: ", image.color_space)
+    match image.image_space:
+        case .RGB_u24:
+            from_fmt = AVPixelFormat.AV_PIX_FMT_RGB24._value
+        case .RGBA_f128:
+            from_fmt = AVPixelFormat.AV_PIX_FMT_RGBA._value
+        case .YUV_420P:
+            from_fmt = AVPixelFormat.AV_PIX_FMT_YUV420P._value
+        case .GREY_u8:
+            from_fmt = AVPixelFormat.AV_PIX_FMT_GRAY8._value
+        case .GREY_f32:
+            from_fmt = AVPixelFormat.AV_PIX_FMT_GRAYF32BE._value
+        case _:
+            raise Error("Unsupported color space: ", image.image_space)
+    # if image.color_space == ColorSpace.RGB_24:
+    #     from_fmt = AVPixelFormat.AV_PIX_FMT_RGB24._value
+    # elif image.color_space == ColorSpace.RGBA_32:
+    #     from_fmt = AVPixelFormat.AV_PIX_FMT_RGBA._value
+    # elif image.color_space == ColorSpace.YUV_420P:
+    #     from_fmt = AVPixelFormat.AV_PIX_FMT_YUV420P._value
+    # elif image.color_space == ColorSpace.GREY_8:
+    #     from_fmt = AVPixelFormat.AV_PIX_FMT_GRAY8._value
+    # else:
+    #     raise Error("Unsupported color space: ", image.color_space)
     ctx.width = c_int(image.w)
     ctx.height = c_int(image.h)
     if "color_range" in image.io_backend_opaque_params:
@@ -170,8 +185,24 @@ def image_write(image: Image[c_uchar.dtype], path: Path) raises:
     src.height = c_int(image.h)
     src.colorspace = AVColorSpace.AVCOL_SPC_RGB._value
     src.color_range = AVColorRange.AVCOL_RANGE_JPEG._value
-    src.data[0] = image._data.unsafe_origin_cast[MutUntrackedOrigin]()
-    src.linesize[0] = c_int(image.line_size)
+    src.data[0] = (
+        image._storage.unsafe_ptr()
+        .unsafe_bitcast[UInt8]()
+        .copy()
+        .unsafe_mut_cast[True]()
+        .unsafe_origin_cast[MutUntrackedOrigin]()
+    )
+    if "line_size" in image.io_backend_opaque_params:
+        src.linesize[0] = c_int(
+            image.io_backend_opaque_params["line_size"].unsafe_bitcast[
+                c_int
+            ]()[]
+        )
+    else:
+        src.linesize[0] = c_int(
+            align_up(image.w * image.ch * UInt(size_of[image.dtype]()), 16)
+        )
+    print("linesize: ", src.linesize[0])
     src.pts = 0
 
     # Destination: codec-native layout (RGB24 for PNG, YUV420P for MJPEG).

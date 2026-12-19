@@ -2,7 +2,7 @@
 from std.math import pi, tau
 
 
-__enum ColorSpace(Equatable, Movable, Writable):
+enum ColorSpace(Equatable, Movable, Writable):
     case UNSPECIFIED
 
     case RGB_24

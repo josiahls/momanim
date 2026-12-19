@@ -1,13 +1,13 @@
 from std.math import sin, cos, pi, tan
 from layout import TileTensor
-from layout.layout import col_major, Layout, TensorLayout
+from layout.layout import col_major, Layout, TensorLayout, Coord
 
 
 def deg_to_rad(degrees: Float32) -> Float32:
     return Float32(degrees * (pi / 180.0))
 
 
-__enum VectorType:
+enum VectorType:
     case generic
     case cartesian_2d
     case cartesian_3d
@@ -101,11 +101,12 @@ comptime HomogenousVector4d = Vector[Float32.dtype, 4, .homogeneous_3d]
 comptime Column[dtype: DType, size: Int] = Vector[dtype, size, .generic]
 
 
-struct Matrix[width: Int, height: Int](Movable, Writable):
+struct Matrix[width: Int, height: Int, depth: Int = 0](Movable, Writable):
     comptime T = Float32
     comptime _layout = col_major[Self.width, Self.height]()
     comptime LayoutType = type_of(Self._layout)
     comptime ColumnType = Column[Self.T.dtype, Self.height]
+    comptime is_4x4 = Self.width == 4 and Self.height == 4
     var _storage: Array[Self.T, Self.width * Self.height]
 
     def __init__(
@@ -172,7 +173,9 @@ struct Matrix[width: Int, height: Int](Movable, Writable):
         return Self(filled=0)
 
     @staticmethod
-    def translation(tx: Float32, ty: Float32, tz: Float32) -> Self:
+    def translation(
+        tx: Float32, ty: Float32, tz: Float32
+    ) -> Self where Self.is_4x4:
         var mat = Self.eye()
         var t = mat.tensor()
         t[3, 0] = tx
@@ -181,12 +184,12 @@ struct Matrix[width: Int, height: Int](Movable, Writable):
         return mat^
 
     @staticmethod
-    def scale(sx: Float32, sy: Float32, sz: Float32) -> Self:
+    def scale(sx: Float32, sy: Float32, sz: Float32) -> Self where Self.is_4x4:
         var mat = Self(sx, sy, sz, 1, diagonal=True)
         return mat^
 
     @staticmethod
-    def rotation_x(radians: Float32) -> Self:
+    def rotation_x(radians: Float32) -> Self where Self.is_4x4:
         var mat = Self(0, -sin(radians), 0, 1, diagonal=True)
         var t = mat.tensor()
         t[0, 1] = cos(radians)
@@ -195,11 +198,11 @@ struct Matrix[width: Int, height: Int](Movable, Writable):
         return mat^
 
     @staticmethod
-    def rotation_x(*, degrees: Float32) -> Self:
+    def rotation_x(*, degrees: Float32) -> Self where Self.is_4x4:
         return Self.rotation_x(deg_to_rad(degrees))
 
     @staticmethod
-    def rotation_y(radians: Float32) -> Self:
+    def rotation_y(radians: Float32) -> Self where Self.is_4x4:
         var mat = Self(cos(radians), 0, cos(radians), 1, diagonal=True)
         var t = mat.tensor()
         t[2, 0] = sin(radians)
@@ -207,11 +210,11 @@ struct Matrix[width: Int, height: Int](Movable, Writable):
         return mat^
 
     @staticmethod
-    def rotation_y(*, degrees: Float32) -> Self:
+    def rotation_y(*, degrees: Float32) -> Self where Self.is_4x4:
         return Self.rotation_y(deg_to_rad(degrees))
 
     @staticmethod
-    def rotation_z(radians: Float32) -> Self:
+    def rotation_z(radians: Float32) -> Self where Self.is_4x4:
         var mat = Self(cos(radians), cos(radians), 0, 1, diagonal=True)
         var t = mat.tensor()
         t[1, 0] = -sin(radians)
@@ -219,7 +222,7 @@ struct Matrix[width: Int, height: Int](Movable, Writable):
         return mat^
 
     @staticmethod
-    def rotation_z(*, degrees: Float32) -> Self:
+    def rotation_z(*, degrees: Float32) -> Self where Self.is_4x4:
         return Self.rotation_z(deg_to_rad(degrees))
 
     @staticmethod
@@ -231,7 +234,7 @@ struct Matrix[width: Int, height: Int](Movable, Writable):
         bottom: Float32,
         left: Float32,
         right: Float32,
-    ) -> Self:
+    ) -> Self where Self.is_4x4:
         var mat = Self.eye()
         var t = mat.tensor()
         t[0][0] = 2 / (right - left)
@@ -252,7 +255,7 @@ struct Matrix[width: Int, height: Int](Movable, Writable):
         bottom: Float32,
         left: Float32,
         right: Float32,
-    ) -> Self:
+    ) -> Self where Self.is_4x4:
         assert right != left
         assert top != bottom
         var mat = Self.eye()
@@ -274,7 +277,7 @@ struct Matrix[width: Int, height: Int](Movable, Writable):
         far: Float32,
         fov_radians: Float32,
         aspect_ratio: Float32,
-    ) -> Self:
+    ) -> Self where Self.is_4x4:
         assert aspect_ratio != 0
         var mat = Self.eye()
         var t = mat.tensor()
@@ -295,7 +298,7 @@ struct Matrix[width: Int, height: Int](Movable, Writable):
         far: Float32,
         fov_degrees: Float32,
         aspect_ratio: Float32,
-    ) -> Self:
+    ) -> Self where Self.is_4x4:
         return Self.perspective_projection(
             near=near,
             far=far,
@@ -308,29 +311,33 @@ struct Matrix[width: Int, height: Int](Movable, Writable):
     ) -> ref[origin_of(self._storage)] Self.T:
         return self._storage[index]
 
-    # def __mul__(self, other: Self) -> Self:
-    #     var a = self.unroll()
-    #     var b = other.unroll()
-    #     var c = a.unsafe_load[width=16]() * b.unsafe_load[width=16]()
+    def __mul__(self, other: Self) -> Self:
+        var a = self.tensor()
+        var b = self.tensor()
+        var result = Self(uninitialized=True)
+        var c = result.tensor()
+        c.copy_from(a)
+        c *= b
+        return result^
 
-    #     var result = Self.unsafe_init()
-    #     result.unroll().unsafe_store(c)
-    #     return result^
-
-    # def __mul__(self, other: HomogenousVector4d) -> HomogenousVector4d:
-    #     var a = self.unroll()
-    #     var b = other.unsafe_load()
-    #     var result = HomogenousVector4d(filled=0)
-    #     var ptr = result.unsafe_ptr()
-
-    #     comptime for idx in range(0, b.length):
-    #         var column = a.unsafe_load[width=4](offset=Int32(idx) * 4)
-    #         ptr.unsafe_store(
-    #             ptr.unsafe_load[width=4]()
-    #             + column * SIMD[Float32.dtype, 4](b[idx])
-    #         )
-
-    #     return result^
+    def __mul__[
+        vector_type: VectorType
+    ](self, other: Vector[.float32, Self.height, vector_type]) -> Vector[
+        .float32, Self.height, vector_type
+    ]:
+        comptime ColumnSlice = SIMD[.float32, self.height]
+        var a = self.tensor()
+        var b = other.tensor()
+        var result = Vector[.float32, Self.height, vector_type](
+            uninitialized=True
+        )
+        var c = result.tensor()
+        var acc = ColumnSlice(0)
+        # TODO: I think we actually should use vectorize for this.
+        for i in range(self.height):
+            acc += ColumnSlice(a[i]) * b.load[width=Self.height](Coord(0))
+        c.store(Coord(0), acc)
+        return result^
 
 
 comptime Matrix4x4 = Matrix[4, 4]
