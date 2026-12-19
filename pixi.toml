@@ -25,18 +25,18 @@ backend = { name = "pixi-build-mojo", version = "0.1.*" }
 
 [package.host-dependencies]
 #mav = "==0.0.5.dev4"
-max = "==27.1.0.dev2026121205"
-mojo = "==1.4.0.dev2026121205"
+max = "==27.1.0.dev2026121809"
+mojo = "==1.4.0.dev2026121809"
 
 [package.build-dependencies]
 #mav = "==0.0.5.dev4"
-max = "==27.1.0.dev2026121205"
-mojo = "==1.4.0.dev2026121205"
+max = "==27.1.0.dev2026121809"
+mojo = "==1.4.0.dev2026121809"
 
 [package.run-dependencies]
 #mav = "==0.0.5.dev4"
-max = "==27.1.0.dev2026121205"
-mojo = "==1.4.0.dev2026121205"
+max = "==27.1.0.dev2026121809"
+mojo = "==1.4.0.dev2026121809"
 
 [dependencies]
 # Static version pin for now since Mojo nightly has high churn.
@@ -64,8 +64,8 @@ openh264 = "==2.6.0"
 # MAV is pinned to mojo 0.26.2.x; keep it out of `stdlib-dev` (nightly mojo-compiler).
 [feature.mav.dependencies]
 #mav = "==0.0.5.dev4"
-max = "==27.1.0.dev2026121205"
-mojo = "==1.4.0.dev2026121205"
+max = "==27.1.0.dev2026121809"
+mojo = "==1.4.0.dev2026121809"
 ffmpeg = { version = "==8.0.1", build = "*lgpl*" }
 
 # Manim Community (Python) for reference renders / examples — use: pixi run -e manim <cmd>
