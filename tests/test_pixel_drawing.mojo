@@ -119,8 +119,8 @@ def render_circle[o: MutOrigin,//, w: UInt, h: UInt, ch: UInt](
     x :Int,
     y :Int,
 ) raises:
-    comptime eps = 1 #5e-3
-    var point = Position(Float32(x), Float32(y), 0)
+    comptime eps = 5e-1
+    var point = Position(Float32(x) + 0.5, Float32(y) + 0.5, 0)
     var sdf = circle.sdf(point)
     # Rougier's `1.0 - abs(d)` assumes NDC (radius ~0.5, |d| <= ~0.5). In pixels
     # |sdf| can be O(radius); scale like the shader's implicit coordinate system.
