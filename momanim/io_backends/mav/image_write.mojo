@@ -103,7 +103,9 @@ def get_pix_fmt_from_extension(
         raise Error("Unsupported extension: ", extension)
 
 
-def image_write(image: Image, path: Path) raises:
+def image_write(
+    image: Image[_, _, _, _, _, _, image_kind=.pixel_bytes], path: Path
+) raises:
     """Saves an image to a file.
 
     Args:
@@ -135,24 +137,17 @@ def image_write(image: Image, path: Path) raises:
             from_fmt = AVPixelFormat.AV_PIX_FMT_RGB24._value
         case .RGBA_f128:
             from_fmt = AVPixelFormat.AV_PIX_FMT_RGBA._value
+        case .RGB_f96:
+            from_fmt = AVPixelFormat.AV_PIX_FMT_RGBF32LE._value
         case .YUV_420P:
             from_fmt = AVPixelFormat.AV_PIX_FMT_YUV420P._value
         case .GREY_u8:
             from_fmt = AVPixelFormat.AV_PIX_FMT_GRAY8._value
         case .GREY_f32:
-            from_fmt = AVPixelFormat.AV_PIX_FMT_GRAYF32BE._value
+            from_fmt = AVPixelFormat.AV_PIX_FMT_GRAYF32LE._value
         case _:
             raise Error("Unsupported color space: ", image.image_space)
-    # if image.color_space == ColorSpace.RGB_24:
-    #     from_fmt = AVPixelFormat.AV_PIX_FMT_RGB24._value
-    # elif image.color_space == ColorSpace.RGBA_32:
-    #     from_fmt = AVPixelFormat.AV_PIX_FMT_RGBA._value
-    # elif image.color_space == ColorSpace.YUV_420P:
-    #     from_fmt = AVPixelFormat.AV_PIX_FMT_YUV420P._value
-    # elif image.color_space == ColorSpace.GREY_8:
-    #     from_fmt = AVPixelFormat.AV_PIX_FMT_GRAY8._value
-    # else:
-    #     raise Error("Unsupported color space: ", image.color_space)
+
     ctx.width = c_int(image.w)
     ctx.height = c_int(image.h)
     if "color_range" in image.io_backend_opaque_params:
@@ -200,7 +195,10 @@ def image_write(image: Image, path: Path) raises:
         )
     else:
         src.linesize[0] = c_int(
-            align_up(image.w * image.ch * UInt(size_of[image.dtype]()), 16)
+            # align_up(image.w * image.ch * UInt(size_of[image.dtype]()), 16)
+            image.w
+            * image.ch
+            * UInt(size_of[image.dtype]())
         )
     print("linesize: ", src.linesize[0])
     src.pts = 0

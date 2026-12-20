@@ -1,9 +1,12 @@
 from std.testing.suite import TestSuite
-from momanim.pixel_drawing import Cube, Matrix, HomogenousVector4d, Vector, VectorType, Matrix4x4
+from momanim.pixel_drawing import Cube, Matrix, HomogenousVector4d, Vector, VectorType, Matrix4x4, Circle, Position
 from std.testing import assert_almost_equal
 from momanim.io_backends.image import Image, ImageSpace
 from momanim.io_backends.mav.image_write import image_write
+from layout import TileTensor
+from std.math import isclose
 
+from layout.layout import row_major, Layout, TensorLayout, Coord
 
 
 
@@ -74,25 +77,26 @@ def test_matrix() raises:
 
 def test_matrix_matrix_mul() raises:
     var a = Matrix4x4(filled=2)
-    var b = Matrix4x4(filled=2)
+    var b = Matrix4x4(filled=3)
     var c = a * b
     print(c)
-    assert c[0][0] == 4
-    assert c[1][1] == 4
-    assert c[2][2] == 4
-    assert c[3][3] == 4
+    assert c[0][0] == 6
+    assert c[1][1] == 6
+    assert c[2][2] == 6
+    assert c[3][3] == 6
 
 
 def test_matrix_homogenous_vector_4d_mul() raises:
     var a = Matrix4x4(filled=2)
-    var b = HomogenousVector4d(filled=2)
+    var b: HomogenousVector4d = [2, 3, 4, 5]
     var c = a * b
     print(c)
     print('w: ', c.w())
-    assert c[0] == 16
-    assert c[1] == 16
-    assert c[2] == 16
-    assert c[3] == 16
+    # 2 * 2 + 3 * 2 + 4 * 2 + 5 * 2 = 4 + 6 + 8 + 10 = 28
+    assert c[0] == 28
+    assert c[1] == 28
+    assert c[2] == 28
+    assert c[3] == 28
 
 
 
@@ -109,9 +113,48 @@ def test_pixel_drawing() raises:
     # print(cube)
 
 
+def render_circle[o: MutOrigin,//, w: UInt, h: UInt, ch: UInt](
+    mut tensor: TileTensor[dtype=.float32, LayoutType=type_of(row_major[Int(h), Int(w), Int(ch)]()), origin=o], 
+    circle: Circle,
+    x :Int,
+    y :Int,
+) raises:
+    comptime eps = 1 #5e-3
+    var point = Position(Float32(x), Float32(y), 0)
+    var sdf = circle.sdf(point)
+    # Rougier's `1.0 - abs(d)` assumes NDC (radius ~0.5, |d| <= ~0.5). In pixels
+    # |sdf| can be O(radius); scale like the shader's implicit coordinate system.
+    var shade = 1.0 - abs(sdf) / circle.radius
+    if shade < 0:
+        shade = 0
+    if sdf > eps:
+        tensor[x, y, 0] = 0
+        tensor[x, y, 1] = 0
+        tensor[x, y, 2] = shade
+    elif sdf < -eps:
+        tensor[x, y, 0] = shade
+        tensor[x, y, 1] = 0
+        tensor[x, y, 2] = 0
+    else:
+        tensor[x, y, 0] = 1
+        tensor[x, y, 1] = 1
+        tensor[x, y, 2] = 1
+
+
+
 def test_rendering() raises:
-    var image = Image[10, 10, 1, image_space=.GREY_f32](uninitialized=True)
+    var image = Image[512, 512, 3, image_space=.RGB_f96](uninitialized=False)
+
+
+    var circle = Circle(position=[512//2, 512//2, 0], radius=512//2//2)
     var tensor = image.tensor()
+    for x in range(image.w):
+        for y in range(image.h):
+            render_circle[image.h, image.w, image.ch](tensor, circle, Int(x), Int(y))
+    # tensor[0, 0, 0] = 1.0
+    # tensor[0, 9, 0] = 1.0
+    # tensor[9, 0, 0] = 1.0
+    # tensor[9, 9, 0] = 1.0
 
 
     image_write(image, "test_data/test_rendering.png")

@@ -1,13 +1,14 @@
 from std.math import sin, cos, pi, tan
 from layout import TileTensor
 from layout.layout import col_major, Layout, TensorLayout, Coord
+from std.math import hypot
 
 
 def deg_to_rad(degrees: Float32) -> Float32:
     return Float32(degrees * (pi / 180.0))
 
 
-enum VectorType:
+enum VectorType(Equatable):
     case generic
     case cartesian_2d
     case cartesian_3d
@@ -57,23 +58,23 @@ struct Vector[dtype: DType, size: Int, vector_type: VectorType](
     def __getitem__(ref self, index: Int32) -> ref[self._storage] Self.T:
         return self._storage[index]
 
-    def x(
-        ref self,
-    ) -> ref[self._storage] Self.T where Self.vector_type != VectorType.generic:
+    def x(ref self) -> ref[self._storage] Self.T:
+        comptime assert (
+            Self.vector_type != VectorType.generic
+        ), "Cannot call x() on a generic vector"
         return self._storage[0]
 
-    def y(
-        ref self,
-    ) -> ref[self._storage] Self.T where Self.vector_type != VectorType.generic:
+    def y(ref self) -> ref[self._storage] Self.T:
+        comptime assert (
+            Self.vector_type != VectorType.generic
+        ), "Cannot call y() on a generic vector"
         return self._storage[1]
 
-    def z(
-        ref self,
-    ) -> ref[self._storage] Self.T where (
-        Self.vector_type != VectorType.generic
-        or Self.vector_type == VectorType.cartesian_3d
-        or Self.vector_type == VectorType.homogeneous_3d
-    ):
+    def z(ref self) -> ref[self._storage] Self.T:
+        comptime assert (
+            Self.vector_type == VectorType.cartesian_3d
+            or Self.vector_type == VectorType.homogeneous_3d
+        ), "Cannot call z() on a non-3d vector"
         return self._storage[2]
 
     def w(ref self) -> ref[self._storage] Self.T:
@@ -88,10 +89,20 @@ struct Vector[dtype: DType, size: Int, vector_type: VectorType](
     def unsafe_ptr(ref self) -> Pointer[Self.T, origin_of(self._storage)]:
         return self._storage.unsafe_ptr()
 
+    def unsafe_load(ref self) -> SIMD[Self.T.dtype, Self.size]:
+        return self._storage.unsafe_ptr().unsafe_load[width=Self.size]()
+
     def tensor(
         ref self,
     ) -> TileTensor[Self.T.dtype, Self.LayoutType, origin_of(self._storage)]:
         return TileTensor(self._storage, Self._layout)
+
+    def __sub__(self, other: Self) -> Self:
+        var result = Self(uninitialized=True)
+        var c = result.tensor()
+        c.copy_from(self.tensor())
+        c -= other.tensor()
+        return result^
 
 
 comptime IndexVector3d = Vector[Int32.dtype, 3, .generic]
@@ -313,7 +324,7 @@ struct Matrix[width: Int, height: Int, depth: Int = 0](Movable, Writable):
 
     def __mul__(self, other: Self) -> Self:
         var a = self.tensor()
-        var b = self.tensor()
+        var b = other.tensor()
         var result = Self(uninitialized=True)
         var c = result.tensor()
         c.copy_from(a)
@@ -334,14 +345,14 @@ struct Matrix[width: Int, height: Int, depth: Int = 0](Movable, Writable):
         var c = result.tensor()
         var acc = ColumnSlice(0)
         # TODO: I think we actually should use vectorize for this.
-        for i in range(self.height):
-            acc += ColumnSlice(a[i]) * b.load[width=Self.height](Coord(0))
+        for i in range(self.width):
+            acc += a[i] * b[i]
         c.store(Coord(0), acc)
         return result^
 
 
 comptime Matrix4x4 = Matrix[4, 4]
-comptime Position = HomogenousVector4d
+comptime Position = Vector[Float32.dtype, 3, .cartesian_3d]
 
 
 @fieldwise_init
@@ -365,3 +376,13 @@ struct Cube(Movable, Writable):
             {4, 7, 6},
             {4, 6, 5},
         ]
+
+
+@fieldwise_init
+struct Circle(Movable, Writable):
+    var position: Position
+    var radius: Float32
+
+    def sdf(self, point: Position) -> Float32:
+        var magnitude = point - self.position
+        return hypot(magnitude.x(), magnitude.y()) - self.radius

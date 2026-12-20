@@ -107,8 +107,8 @@ struct Image[
     ch: UInt = 4,
     dtype: DType = .float32,
     image_space: ImageSpace = .RGBA_f128,
-    image_kind: ImageKind = .pixel_bytes,
     layout: Layout = row_major[Int(h), Int(w), Int(ch)](),
+    image_kind: ImageKind = .pixel_bytes,
 ](Movable, Writable):
     comptime size = (
         Self.h * Self.w * Self.ch
