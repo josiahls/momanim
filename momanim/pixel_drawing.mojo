@@ -467,7 +467,7 @@ struct QuadSampleIterator[
         self._current_x = 0
         self._current_y = 0
         self._current_x_subsample = 0
-        self._current_y_subsample = 0
+        self._current_y_subsample = Self.subsample_step
 
     def __iter__(var self) -> Self.IteratorOwnedType:
         return self^
@@ -478,24 +478,32 @@ struct QuadSampleIterator[
 
         # TODO: I think this is still wrong. It goes: 0.0 -> 0.33 -> 0.66 -> 0.99
 
-        # TODO: This logic isn't super stable. There is probably a logic bug here.
-        if self._current_x_subsample >= 1 - Self.subsample_step:
-            self._current_x += 1
-            self._current_x_subsample = 0
-
-        if self._current_x >= Self.w:
-            self._current_x = 0
-            self._current_x_subsample = 0
-            self._current_y_subsample += Self.subsample_step
-
-        if self._current_y_subsample >= 1:
+        if self._current_y_subsample >= 1 - Self.subsample_step:
             self._current_y += 1
-            self._current_y_subsample = 0
+            self._current_y_subsample = Self.subsample_step
 
         if self._current_y >= Self.h:
             raise StopIteration()
 
         self._current_x_subsample += Self.subsample_step
+
+        # TODO: This logic isn't super stable. There is probably a logic bug here.
+        if self._current_x_subsample >= 1 - Self.subsample_step:
+            self._current_x += 1
+            self._current_x_subsample = Self.subsample_step
+
+        if self._current_x >= Self.w:
+            self._current_x = 0
+            self._current_x_subsample = Self.subsample_step
+            self._current_y_subsample += Self.subsample_step
+
+        if self._current_y_subsample >= 1 - Self.subsample_step:
+            self._current_y += 1
+            self._current_y_subsample = Self.subsample_step
+
+        if self._current_y >= Self.h:
+            raise StopIteration()
+
         return SamplerItem(
             self._current_x,
             self._current_y,
