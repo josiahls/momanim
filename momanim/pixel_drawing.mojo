@@ -385,7 +385,15 @@ struct Circle(Movable, Writable):
 
     def sdf(self, point: Position) -> Float32:
         var magnitude = point - self.position
-        return hypot(magnitude.x(), magnitude.y()) - self.radius
+        return (
+            hypot(
+                # TOOD: tried this since it kind of made since but no dice.
+                # abs(magnitude.x()), abs(magnitude.y())
+                magnitude.x(),
+                magnitude.y(),
+            )
+            - self.radius
+        )
 
 
 def render_circle[
@@ -399,7 +407,7 @@ def render_circle[
     y: Int,
     ref point: Position,
 ) raises:
-    comptime eps = 5e-1
+    comptime eps = 5e-3
     var sdf = circle.sdf(point)
     # Rougier's `1.0 - abs(d)` assumes NDC (radius ~0.5, |d| <= ~0.5). In pixels
     # |sdf| can be O(radius); scale like the shader's implicit coordinate system.
@@ -504,10 +512,28 @@ struct QuadSampleIterator[
         if self._current_y >= Self.h:
             raise StopIteration()
 
+        # TODO: do we need to do signed offsets?
+        var x = (
+            Float32(self._current_x)
+            - self.location_origin_ptr[].x()
+            + self._current_x_subsample
+        )
+        var y = (
+            Float32(self._current_y)
+            - self.location_origin_ptr[].y()
+            + self._current_y_subsample
+        )
+
         return SamplerItem(
             self._current_x,
             self._current_y,
-            Position(self._current_x_subsample, self._current_y_subsample),
+            Position(
+                # TODO: This feel clunky, but maybe this is fine. This really expects that the
+                # range is -1 to 1, and that there are no values greater than +- 1.
+                2 * x / Float32(Self.w),
+                2 * y / Float32(Self.h),
+                0,
+            ),
         )
 
 
@@ -551,14 +577,14 @@ struct Renderer[
         match Self.location_origin_kind:
             case .center:
                 self.location_origin = Position(
-                    Float32(self.w) / 2, Float32(self.h) / 2, 0
+                    Float32(self.w) / 2 + 0.5, Float32(self.h) / 2 + 0.5, 0
                 )
 
     def render(mut self, mut circle: Circle) raises:
         var tensor = self.source.tensor()
         var sampler = QuadSampleIterator[self.h, self.w](self.location_origin)
         for item in sampler^:
-            print(item)
+            # print(item)
             render_circle[self.h, self.w, self.ch, self.layout](
                 tensor, circle, Int(item.x), Int(item.y), item.current_subsample
             )
