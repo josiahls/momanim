@@ -352,7 +352,7 @@ struct Matrix[width: Int, height: Int, depth: Int = 0](Movable, Writable):
 
 
 comptime Matrix4x4 = Matrix[4, 4]
-comptime Position = Vector[Float32.dtype, 3, .cartesian_3d]
+comptime Position = Vector[Float32.dtype, 3, .homogeneous_2d]
 
 
 @fieldwise_init
@@ -386,3 +386,190 @@ struct Circle(Movable, Writable):
     def sdf(self, point: Position) -> Float32:
         var magnitude = point - self.position
         return hypot(magnitude.x(), magnitude.y()) - self.radius
+
+
+def render_circle[
+    o: MutOrigin, //, w: UInt, h: UInt, ch: UInt, layout: Layout
+](
+    mut tensor: TileTensor[
+        dtype=.float32, LayoutType=type_of(layout), origin=o
+    ],
+    circle: Circle,
+    x: Int,
+    y: Int,
+    ref point: Position,
+) raises:
+    comptime eps = 5e-1
+    var sdf = circle.sdf(point)
+    # Rougier's `1.0 - abs(d)` assumes NDC (radius ~0.5, |d| <= ~0.5). In pixels
+    # |sdf| can be O(radius); scale like the shader's implicit coordinate system.
+    var shade = 1.0 - abs(sdf) / circle.radius
+    if shade < 0:
+        shade = 0
+    if sdf > eps:
+        tensor[x, y, 0] = 0
+        tensor[x, y, 1] = 0
+        tensor[x, y, 2] = shade
+    elif sdf < -eps:
+        tensor[x, y, 0] = shade
+        tensor[x, y, 1] = 0
+        tensor[x, y, 2] = 0
+    else:
+        tensor[x, y, 0] = 1
+        tensor[x, y, 1] = 1
+        tensor[x, y, 2] = 1
+
+
+from momanim.io_backends.image import Image, ImageSpace, ImageKind
+from momanim.io_backends.mav.image_write import image_write
+from layout import row_major
+
+
+enum LocationOriginKind(Equatable):
+    case center
+    "Origin is the center of the image."
+
+
+enum SubSamplingKind(Equatable):
+    case center
+    "Subsampling is done only on the center pixel."
+    case quad
+    "Subsampling is done by 2x2 blocks per pixel."
+
+
+@fieldwise_init
+struct SamplerItem(Movable, Writable):
+    var x: UInt
+    var y: UInt
+    var current_subsample: Position
+
+
+struct QuadSampleIterator[
+    location_origin_origin: ImmOrigin,
+    //,
+    h: UInt,
+    w: UInt,
+](IterableOwned, Iterator, Movable):
+    comptime subsample_step: Float32 = 0.33
+    comptime Element = SamplerItem
+    comptime IteratorOwnedType = Self
+    var location_origin_ptr: Pointer[Position, Self.location_origin_origin]
+    var _current_x: UInt
+    var _current_y: UInt
+    var _current_x_subsample: Float32
+    var _current_y_subsample: Float32
+
+    def __init__(
+        out self,
+        ref[Self.location_origin_origin] location_origin: Position,
+    ):
+        self.location_origin_ptr = Pointer(to=location_origin)
+        self._current_x = 0
+        self._current_y = 0
+        self._current_x_subsample = 0
+        self._current_y_subsample = 0
+
+    def __iter__(var self) -> Self.IteratorOwnedType:
+        return self^
+
+    def __next__(mut self) raises StopIteration -> Self.Element:
+        if self._current_y >= Self.h:
+            raise StopIteration()
+
+        # TODO: I think this is still wrong. It goes: 0.0 -> 0.33 -> 0.66 -> 0.99
+
+        # TODO: This logic isn't super stable. There is probably a logic bug here.
+        if self._current_x_subsample >= 1 - Self.subsample_step:
+            self._current_x += 1
+            self._current_x_subsample = 0
+
+        if self._current_x >= Self.w:
+            self._current_x = 0
+            self._current_x_subsample = 0
+            self._current_y_subsample += Self.subsample_step
+
+        if self._current_y_subsample >= 1:
+            self._current_y += 1
+            self._current_y_subsample = 0
+
+        if self._current_y >= Self.h:
+            raise StopIteration()
+
+        self._current_x_subsample += Self.subsample_step
+        return SamplerItem(
+            self._current_x,
+            self._current_y,
+            Position(self._current_x_subsample, self._current_y_subsample),
+        )
+
+
+# TODO: Not the biggest fan of the ammount of params we have to map out of the
+# source instance. This is basically tightly coupling to a very specific image type.
+struct Renderer[
+    h: UInt,
+    w: UInt,
+    ch: UInt = 3,
+    image_space: ImageSpace = .RGB_f96,
+    layout: Layout = row_major[Int(h), Int(w), Int(ch)](),
+    image_kind: ImageKind = .pixel_bytes,
+    location_origin_kind: LocationOriginKind = .center,
+    sub_sampling_kind: SubSamplingKind = .quad,
+](Movable, Writable):
+    var source: Image[
+        Self.h,
+        Self.w,
+        Self.ch,
+        .float32,
+        Self.image_space,
+        Self.layout,
+        Self.image_kind,
+    ]
+    # TODO: This probably can be comptime.
+    var location_origin: Position
+
+    def __init__(
+        out self,
+        var source: Image[
+            Self.h,
+            Self.w,
+            Self.ch,
+            .float32,
+            Self.image_space,
+            Self.layout,
+            Self.image_kind,
+        ],
+    ):
+        self.source = source^
+        match Self.location_origin_kind:
+            case .center:
+                self.location_origin = Position(
+                    Float32(self.w) / 2, Float32(self.h) / 2, 0
+                )
+
+    def render(mut self, mut circle: Circle) raises:
+        var tensor = self.source.tensor()
+        var sampler = QuadSampleIterator[self.h, self.w](self.location_origin)
+        for item in sampler^:
+            print(item)
+            render_circle[self.h, self.w, self.ch, self.layout](
+                tensor, circle, Int(item.x), Int(item.y), item.current_subsample
+            )
+
+    def write(self, path: String) raises:
+        comptime assert (
+            Self.image_kind == .pixel_bytes
+        ), "Image kind must be pixel_bytes to write to a file"
+        image_write(
+            rebind[
+                Image[
+                    Self.h,
+                    Self.w,
+                    Self.ch,
+                    .float32,
+                    Self.image_space,
+                    Self.layout,
+                    .pixel_bytes,
+                ]
+            ](self.source),
+            path,
+        )

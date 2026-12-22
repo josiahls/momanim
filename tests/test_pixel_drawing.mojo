@@ -1,5 +1,5 @@
 from std.testing.suite import TestSuite
-from momanim.pixel_drawing import Cube, Matrix, HomogenousVector4d, Vector, VectorType, Matrix4x4, Circle, Position
+from momanim.pixel_drawing import Cube, Matrix, HomogenousVector4d, Vector, VectorType, Matrix4x4, Circle, Position, Renderer
 from std.testing import assert_almost_equal
 from momanim.io_backends.image import Image, ImageSpace
 from momanim.io_backends.mav.image_write import image_write
@@ -113,51 +113,29 @@ def test_pixel_drawing() raises:
     # print(cube)
 
 
-def render_circle[o: MutOrigin,//, w: UInt, h: UInt, ch: UInt](
-    mut tensor: TileTensor[dtype=.float32, LayoutType=type_of(row_major[Int(h), Int(w), Int(ch)]()), origin=o], 
-    circle: Circle,
-    x :Int,
-    y :Int,
-) raises:
-    comptime eps = 5e-1
-    var point = Position(Float32(x) + 0.5, Float32(y) + 0.5, 0)
-    var sdf = circle.sdf(point)
-    # Rougier's `1.0 - abs(d)` assumes NDC (radius ~0.5, |d| <= ~0.5). In pixels
-    # |sdf| can be O(radius); scale like the shader's implicit coordinate system.
-    var shade = 1.0 - abs(sdf) / circle.radius
-    if shade < 0:
-        shade = 0
-    if sdf > eps:
-        tensor[x, y, 0] = 0
-        tensor[x, y, 1] = 0
-        tensor[x, y, 2] = shade
-    elif sdf < -eps:
-        tensor[x, y, 0] = shade
-        tensor[x, y, 1] = 0
-        tensor[x, y, 2] = 0
-    else:
-        tensor[x, y, 0] = 1
-        tensor[x, y, 1] = 1
-        tensor[x, y, 2] = 1
-
-
 
 def test_rendering() raises:
-    var image = Image[512, 512, 3, image_space=.RGB_f96](uninitialized=False)
+    var src = Image[10, 10, 3, image_space=.RGB_f96](uninitialized=False)
+
+    var renderer = Renderer(src^)
 
 
-    var circle = Circle(position=[512//2, 512//2, 0], radius=512//2//2)
-    var tensor = image.tensor()
-    for x in range(image.w):
-        for y in range(image.h):
-            render_circle[image.h, image.w, image.ch](tensor, circle, Int(x), Int(y))
-    # tensor[0, 0, 0] = 1.0
-    # tensor[0, 9, 0] = 1.0
-    # tensor[9, 0, 0] = 1.0
-    # tensor[9, 9, 0] = 1.0
+    var circle = Circle(position=[1, 1, 0], radius=0.5)
+
+    renderer.render(circle)
+
+    renderer.write("test_data/test_rendering.png")
+    # var tensor = src.tensor()
+    # for x in range(src.w):
+    #     for y in range(src.h):
+    #         render_circle[src.h, src.w, src.ch](tensor, circle, Int(x), Int(y))
+    # # tensor[0, 0, 0] = 1.0
+    # # tensor[0, 9, 0] = 1.0
+    # # tensor[9, 0, 0] = 1.0
+    # # tensor[9, 9, 0] = 1.0
 
 
-    image_write(image, "test_data/test_rendering.png")
+    # image_write(src, "test_data/test_rendering.png")
 
 
 

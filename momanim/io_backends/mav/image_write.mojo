@@ -145,8 +145,6 @@ def image_write(
             from_fmt = AVPixelFormat.AV_PIX_FMT_GRAY8._value
         case .GREY_f32:
             from_fmt = AVPixelFormat.AV_PIX_FMT_GRAYF32LE._value
-        case _:
-            raise Error("Unsupported color space: ", image.image_space)
 
     ctx.width = c_int(image.w)
     ctx.height = c_int(image.h)
