@@ -120,21 +120,20 @@ struct Image[
         String, OpaquePointer[MutUntrackedOrigin]
     ]
 
-    def __init__(
-        out self, *, uninitialized: Bool, fill: Scalar[Self.dtype] = 0
-    ) raises:
+    def __init__(out self, *, uninitialized: Bool = True):
+        self._storage = Array[Scalar[Self.dtype], Int(Self.size)](
+            uninitialized=uninitialized
+        )
+        self.io_backend_opaque_params = {}
+
+    def __init__(out self, *, fill: Scalar[Self.dtype] = 0):
         comptime assert ImageSpace.conform[
             Self.image_space, Self.dtype, Self.ch
         ]()
         comptime assert ImageKind.conform[
             Self.image_kind, Self.w, Self.h, Self.ch, Self.layout
         ]()
-        if uninitialized:
-            self._storage = Array[Scalar[Self.dtype], Int(Self.size)](
-                uninitialized=uninitialized
-            )
-        else:
-            self._storage = Array[Scalar[Self.dtype], Int(Self.size)](fill=fill)
+        self._storage = Array[Scalar[Self.dtype], Int(Self.size)](fill=fill)
         self.io_backend_opaque_params = {}
 
     def tensor(

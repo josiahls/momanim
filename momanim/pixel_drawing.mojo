@@ -1,7 +1,7 @@
 from std.math import sin, cos, pi, tan
 from layout import TileTensor
 from layout.layout import col_major, Layout, TensorLayout, Coord
-from std.math import hypot
+from std.math import hypot, clamp
 
 
 def deg_to_rad(degrees: Float32) -> Float32:
@@ -397,15 +397,27 @@ struct Circle(Movable, Writable):
 
 
 def render_circle[
-    o: MutOrigin, //, w: UInt, h: UInt, ch: UInt, layout: Layout
+    image_origin: MutOrigin,
+    coverage_origin: MutOrigin,
+    //,
+    w: UInt,
+    h: UInt,
+    ch: UInt,
+    layout: Layout,
+    coverage_layout: Layout,
 ](
     mut tensor: TileTensor[
-        dtype=.float32, LayoutType=type_of(layout), origin=o
+        dtype=.float32, LayoutType=type_of(layout), origin=image_origin
     ],
     circle: Circle,
     x: Int,
     y: Int,
     ref point: Position,
+    coverage_x: Float32,
+    coverage_y: Float32,
+    ref coverage_buffer: TileTensor[
+        .float32, type_of(coverage_layout), origin_of(coverage_origin)
+    ],
 ) raises:
     comptime eps = 5e-3
     var sdf = circle.sdf(point)
@@ -423,9 +435,16 @@ def render_circle[
         tensor[x, y, 1] = 0
         tensor[x, y, 2] = 0
     else:
-        tensor[x, y, 0] = 1
-        tensor[x, y, 1] = 1
-        tensor[x, y, 2] = 1
+        if coverage_buffer[x, y, 0] > 0:
+            coverage_buffer[x, y, 0] += coverage_x + coverage_y
+            coverage_buffer[x, y, 0] = clamp(coverage_buffer[x, y, 0], 0, 1)
+        else:
+            coverage_buffer[x, y, 0] = coverage_x + coverage_y
+
+        var coverage = coverage_buffer[x, y, 0]
+        tensor[x, y, 0] = 1 * coverage + (tensor[x, y, 0] * (1 - coverage))
+        tensor[x, y, 1] = 1 * coverage + (tensor[x, y, 1] * (1 - coverage))
+        tensor[x, y, 2] = 1 * coverage + (tensor[x, y, 2] * (1 - coverage))
 
 
 from momanim.io_backends.image import Image, ImageSpace, ImageKind
@@ -449,6 +468,8 @@ enum SubSamplingKind(Equatable):
 struct SamplerItem(Movable, Writable):
     var x: UInt
     var y: UInt
+    var coverage_x: Float32
+    var coverage_y: Float32
     var current_subsample: Position
 
 
@@ -527,9 +548,14 @@ struct QuadSampleIterator[
         return SamplerItem(
             self._current_x,
             self._current_y,
+            # Devide by 4 so accumulation sums to 1.
+            self._current_x_subsample / 4,
+            self._current_y_subsample / 4,
             Position(
                 # TODO: This feel clunky, but maybe this is fine. This really expects that the
                 # range is -1 to 1, and that there are no values greater than +- 1.
+                # We multiply by 2 since the world is -1 +1 in both axis.
+                # So half way point
                 2 * x / Float32(Self.w),
                 2 * y / Float32(Self.h),
                 0,
@@ -558,6 +584,10 @@ struct Renderer[
         Self.layout,
         Self.image_kind,
     ]
+    comptime CoverageLayout = row_major[Int(Self.h), Int(Self.w), Int(1)]()
+    var coverage_buffer: Image[
+        Self.h, Self.w, 1, .float32, .GREY_f32, Self.CoverageLayout
+    ]
     # TODO: This probably can be comptime.
     var location_origin: Position
 
@@ -574,6 +604,14 @@ struct Renderer[
         ],
     ):
         self.source = source^
+        self.coverage_buffer = Image[
+            h=Self.h,
+            w=Self.w,
+            ch=1,
+            dtype=.float32,
+            image_space=.GREY_f32,
+            layout=Self.CoverageLayout,
+        ](fill=0.0)
         match Self.location_origin_kind:
             case .center:
                 self.location_origin = Position(
@@ -583,10 +621,20 @@ struct Renderer[
     def render(mut self, mut circle: Circle) raises:
         var tensor = self.source.tensor()
         var sampler = QuadSampleIterator[self.h, self.w](self.location_origin)
+        var coverage_buffer = self.coverage_buffer.tensor()
         for item in sampler^:
             # print(item)
-            render_circle[self.h, self.w, self.ch, self.layout](
-                tensor, circle, Int(item.x), Int(item.y), item.current_subsample
+            render_circle[
+                self.h, self.w, self.ch, self.layout, self.CoverageLayout
+            ](
+                tensor,
+                circle,
+                Int(item.x),
+                Int(item.y),
+                item.current_subsample,
+                item.coverage_x,
+                item.coverage_y,
+                coverage_buffer,
             )
 
     def write(self, path: String) raises:
