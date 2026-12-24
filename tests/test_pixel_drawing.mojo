@@ -115,7 +115,7 @@ def test_pixel_drawing() raises:
 
 
 def test_rendering() raises:
-    var src = Image[512, 512, 3, image_space=.RGB_f96](uninitialized=False)
+    var src = Image[10, 10, 3, image_space=.RGB_f96](uninitialized=False)
 
     var renderer = Renderer(src^)
 

@@ -397,14 +397,7 @@ struct Circle(Movable, Writable):
 
 
 def render_circle[
-    image_origin: MutOrigin,
-    coverage_origin: MutOrigin,
-    //,
-    w: UInt,
-    h: UInt,
-    ch: UInt,
-    layout: Layout,
-    coverage_layout: Layout,
+    image_origin: MutOrigin, //, w: UInt, h: UInt, ch: UInt, layout: Layout
 ](
     mut tensor: TileTensor[
         dtype=.float32, LayoutType=type_of(layout), origin=image_origin
@@ -413,11 +406,6 @@ def render_circle[
     x: Int,
     y: Int,
     ref point: Position,
-    coverage_x: Float32,
-    coverage_y: Float32,
-    ref coverage_buffer: TileTensor[
-        .float32, type_of(coverage_layout), origin_of(coverage_origin)
-    ],
 ) raises:
     comptime eps = 5e-3
     var sdf = circle.sdf(point)
@@ -435,16 +423,9 @@ def render_circle[
         tensor[x, y, 1] = 0
         tensor[x, y, 2] = 0
     else:
-        if coverage_buffer[x, y, 0] > 0:
-            coverage_buffer[x, y, 0] += coverage_x + coverage_y
-            coverage_buffer[x, y, 0] = clamp(coverage_buffer[x, y, 0], 0, 1)
-        else:
-            coverage_buffer[x, y, 0] = coverage_x + coverage_y
-
-        var coverage = coverage_buffer[x, y, 0]
-        tensor[x, y, 0] = 1 * coverage + (tensor[x, y, 0] * (1 - coverage))
-        tensor[x, y, 1] = 1 * coverage + (tensor[x, y, 1] * (1 - coverage))
-        tensor[x, y, 2] = 1 * coverage + (tensor[x, y, 2] * (1 - coverage))
+        tensor[x, y, 0] = 1
+        tensor[x, y, 1] = 1
+        tensor[x, y, 2] = 1
 
 
 from momanim.io_backends.image import Image, ImageSpace, ImageKind
@@ -468,12 +449,10 @@ enum SubSamplingKind(Equatable):
 struct SamplerItem(Movable, Writable):
     var x: UInt
     var y: UInt
-    var coverage_x: Float32
-    var coverage_y: Float32
     var current_subsample: Position
 
 
-struct QuadSampleIterator[
+struct PixelCenterSampleIterator[
     location_origin_origin: ImmOrigin,
     //,
     h: UInt,
@@ -485,8 +464,6 @@ struct QuadSampleIterator[
     var location_origin_ptr: Pointer[Position, Self.location_origin_origin]
     var _current_x: UInt
     var _current_y: UInt
-    var _current_x_subsample: Float32
-    var _current_y_subsample: Float32
 
     def __init__(
         out self,
@@ -495,8 +472,6 @@ struct QuadSampleIterator[
         self.location_origin_ptr = Pointer(to=location_origin)
         self._current_x = 0
         self._current_y = 0
-        self._current_x_subsample = 0
-        self._current_y_subsample = Self.subsample_step
 
     def __iter__(var self) -> Self.IteratorOwnedType:
         return self^
@@ -504,53 +479,21 @@ struct QuadSampleIterator[
     def __next__(mut self) raises StopIteration -> Self.Element:
         if self._current_y >= Self.h:
             raise StopIteration()
-
-        # TODO: I think this is still wrong. It goes: 0.0 -> 0.33 -> 0.66 -> 0.99
-
-        if self._current_y_subsample >= 1 - Self.subsample_step:
-            self._current_y += 1
-            self._current_y_subsample = Self.subsample_step
-
-        if self._current_y >= Self.h:
-            raise StopIteration()
-
-        self._current_x_subsample += Self.subsample_step
-
-        # TODO: This logic isn't super stable. There is probably a logic bug here.
-        if self._current_x_subsample >= 1 - Self.subsample_step:
-            self._current_x += 1
-            self._current_x_subsample = Self.subsample_step
-
-        if self._current_x >= Self.w:
+        if self._current_x >= Self.w - 1:
             self._current_x = 0
-            self._current_x_subsample = Self.subsample_step
-            self._current_y_subsample += Self.subsample_step
-
-        if self._current_y_subsample >= 1 - Self.subsample_step:
             self._current_y += 1
-            self._current_y_subsample = Self.subsample_step
-
+        else:
+            self._current_x += 1
         if self._current_y >= Self.h:
             raise StopIteration()
 
         # TODO: do we need to do signed offsets?
-        var x = (
-            Float32(self._current_x)
-            - self.location_origin_ptr[].x()
-            + self._current_x_subsample
-        )
-        var y = (
-            Float32(self._current_y)
-            - self.location_origin_ptr[].y()
-            + self._current_y_subsample
-        )
+        var x = Float32(self._current_x) - self.location_origin_ptr[].x()
+        var y = Float32(self._current_y) - self.location_origin_ptr[].y()
 
         return SamplerItem(
             self._current_x,
             self._current_y,
-            # Devide by 4 so accumulation sums to 1.
-            self._current_x_subsample / 4,
-            self._current_y_subsample / 4,
             Position(
                 # TODO: This feel clunky, but maybe this is fine. This really expects that the
                 # range is -1 to 1, and that there are no values greater than +- 1.
@@ -615,26 +558,22 @@ struct Renderer[
         match Self.location_origin_kind:
             case .center:
                 self.location_origin = Position(
-                    Float32(self.w) / 2 + 0.5, Float32(self.h) / 2 + 0.5, 0
+                    Float32(self.w) / 2, Float32(self.h) / 2, 0
                 )
 
     def render(mut self, mut circle: Circle) raises:
         var tensor = self.source.tensor()
-        var sampler = QuadSampleIterator[self.h, self.w](self.location_origin)
-        var coverage_buffer = self.coverage_buffer.tensor()
+        var sampler = PixelCenterSampleIterator[self.h, self.w](
+            self.location_origin
+        )
         for item in sampler^:
-            # print(item)
-            render_circle[
-                self.h, self.w, self.ch, self.layout, self.CoverageLayout
-            ](
+            print(item)
+            render_circle[self.h, self.w, self.ch, self.layout](
                 tensor,
                 circle,
                 Int(item.x),
                 Int(item.y),
                 item.current_subsample,
-                item.coverage_x,
-                item.coverage_y,
-                coverage_buffer,
             )
 
     def write(self, path: String) raises:
