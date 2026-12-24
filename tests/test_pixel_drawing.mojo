@@ -115,7 +115,7 @@ def test_pixel_drawing() raises:
 
 
 def test_rendering() raises:
-    var src = Image[10, 10, 3, image_space=.RGB_f96](uninitialized=False)
+    var src = Image[512, 512, 3, image_space=.RGB_f96](uninitialized=False)
 
     var renderer = Renderer(src^)
 
@@ -125,17 +125,6 @@ def test_rendering() raises:
     renderer.render(circle)
 
     renderer.write("test_data/test_rendering.png")
-    # var tensor = src.tensor()
-    # for x in range(src.w):
-    #     for y in range(src.h):
-    #         render_circle[src.h, src.w, src.ch](tensor, circle, Int(x), Int(y))
-    # # tensor[0, 0, 0] = 1.0
-    # # tensor[0, 9, 0] = 1.0
-    # # tensor[9, 0, 0] = 1.0
-    # # tensor[9, 9, 0] = 1.0
-
-
-    # image_write(src, "test_data/test_rendering.png")
 
 
 

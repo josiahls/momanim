@@ -567,7 +567,7 @@ struct Renderer[
             self.location_origin
         )
         for item in sampler^:
-            print(item)
+            # print(item)
             render_circle[self.h, self.w, self.ch, self.layout](
                 tensor,
                 circle,
