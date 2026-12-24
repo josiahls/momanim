@@ -409,9 +409,9 @@ def render_circle[
 ) raises:
     comptime eps = 5e-3
     var sdf = circle.sdf(point)
-    # Rougier's `1.0 - abs(d)` assumes NDC (radius ~0.5, |d| <= ~0.5). In pixels
-    # |sdf| can be O(radius); scale like the shader's implicit coordinate system.
-    var shade = 1.0 - abs(sdf) / circle.radius
+    # Rougier circle-sdf-distances: channel strength is `1.0 - abs(d)` in the same
+    # units as the SDF (here NDC-ish via sample Position), not |d|/radius.
+    var shade = 1.0 - abs(sdf)
     if shade < 0:
         shade = 0
     if sdf > eps:
