@@ -488,8 +488,8 @@ struct PixelCenterSampleIterator[
             raise StopIteration()
 
         # TODO: do we need to do signed offsets?
-        var x = Float32(self._current_x) - self.location_origin_ptr[].x()
-        var y = Float32(self._current_y) - self.location_origin_ptr[].y()
+        var x = Float32(self._current_x) - self.location_origin_ptr[].x() + 0.5
+        var y = Float32(self._current_y) - self.location_origin_ptr[].y() + 0.5
 
         return SamplerItem(
             self._current_x,
