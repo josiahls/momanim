@@ -396,7 +396,7 @@ struct Circle(Movable, Writable):
         )
 
 
-def render_circle[
+def write_circle_sdf[
     image_origin: MutOrigin, //, w: UInt, h: UInt, ch: UInt, layout: Layout
 ](
     mut tensor: TileTensor[
@@ -415,17 +415,35 @@ def render_circle[
     if shade < 0:
         shade = 0
     if sdf > eps:
-        tensor[x, y, 0] = 0
-        tensor[x, y, 1] = 0
-        tensor[x, y, 2] = shade
+        tensor[x, y, 0] = -shade
     elif sdf < -eps:
         tensor[x, y, 0] = shade
-        tensor[x, y, 1] = 0
-        tensor[x, y, 2] = 0
     else:
         tensor[x, y, 0] = 1
-        tensor[x, y, 1] = 1
-        tensor[x, y, 2] = 1
+
+
+def write_coverage[
+    image_origin: MutOrigin, //, w: UInt, h: UInt, ch: UInt, layout: Layout
+](
+    mut tensor: TileTensor[
+        dtype=.float32, LayoutType=type_of(layout), origin=image_origin
+    ],
+    coverage: Float32,
+    x: Int,
+    y: Int,
+):
+    if coverage > 0 and coverage != 1:
+        tensor[x, y, 0] = coverage
+        tensor[x, y, 1] = 0
+        tensor[x, y, 2] = 0
+    elif coverage < 0:
+        tensor[x, y, 0] = 0
+        tensor[x, y, 1] = 0
+        tensor[x, y, 2] = abs(coverage)
+    else:
+        tensor[x, y, 0] = 1  # coverage
+        tensor[x, y, 1] = 1  # coverage
+        tensor[x, y, 2] = 1  # coverage
 
 
 from momanim.io_backends.image import Image, ImageSpace, ImageKind
@@ -531,6 +549,10 @@ struct Renderer[
     var coverage_buffer: Image[
         Self.h, Self.w, 1, .float32, .GREY_f32, Self.CoverageLayout
     ]
+    """A buffer for storing shape coverage information.
+    
+    This can be a traditional coverage accumulator or SDF accumulator.
+    """
     # TODO: This probably can be comptime.
     var location_origin: Position
 
@@ -563,17 +585,24 @@ struct Renderer[
 
     def render(mut self, mut circle: Circle) raises:
         var tensor = self.source.tensor()
+        var coverage_buffer = self.coverage_buffer.tensor()
         var sampler = PixelCenterSampleIterator[self.h, self.w](
             self.location_origin
         )
         for item in sampler^:
             # print(item)
-            render_circle[self.h, self.w, self.ch, self.layout](
-                tensor,
+            write_circle_sdf[self.h, self.w, self.ch, Self.CoverageLayout](
+                coverage_buffer,
                 circle,
                 Int(item.x),
                 Int(item.y),
                 item.current_subsample,
+            )
+            write_coverage[self.h, self.w, self.ch, self.layout](
+                tensor,
+                coverage_buffer[item.x, item.y, 0],
+                Int(item.x),
+                Int(item.y),
             )
 
     def write(self, path: String) raises:
