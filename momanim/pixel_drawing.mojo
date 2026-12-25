@@ -1,7 +1,7 @@
 from std.math import sin, cos, pi, tan
 from layout import TileTensor
 from layout.layout import col_major, Layout, TensorLayout, Coord
-from std.math import hypot, clamp
+from std.math import hypot, clamp, exp
 
 
 def deg_to_rad(degrees: Float32) -> Float32:
@@ -103,6 +103,13 @@ struct Vector[dtype: DType, size: Int, vector_type: VectorType](
         c.copy_from(self.tensor())
         c -= other.tensor()
         return result^
+
+    # def __mul__(self, other: Float32) -> Self:
+    #     var result = Self(uninitialized=True)
+    #     var b = result.tensor()
+    #     b.copy_from(self.tensor())
+    #     b.load[width=Self.size](offset=Coord(0)) * SIMD[.float32, Self.size](other)
+    #     return result^
 
 
 comptime IndexVector3d = Vector[Int32.dtype, 3, .generic]
@@ -378,10 +385,27 @@ struct Cube(Movable, Writable):
         ]
 
 
+enum GeomtrySpace(Equatable):
+    case ndc
+    "Geometry is in NDC space."
+    case pixel
+    "Geometry is in pixel space."
+
+
 @fieldwise_init
-struct Circle(Movable, Writable):
+struct Circle[space: GeomtrySpace = .ndc](Movable, Writable):
     var position: Position
     var radius: Float32
+
+    def to_pixel_space[w: UInt, h: UInt](self) -> Circle[.pixel]:
+        return Circle[.pixel](
+            position=Position(
+                self.position.x() * Float32(w / 2),
+                self.position.y() * Float32(h / 2),
+                0,
+            ),
+            radius=self.radius * Float32(min(w, h) / 2),
+        )
 
     def sdf(self, point: Position) -> Float32:
         var magnitude = point - self.position
@@ -407,19 +431,10 @@ def write_circle_sdf[
     y: Int,
     ref point: Position,
 ) raises:
-    comptime eps = 5e-3
     var sdf = circle.sdf(point)
     # Rougier circle-sdf-distances: channel strength is `1.0 - abs(d)` in the same
     # units as the SDF (here NDC-ish via sample Position), not |d|/radius.
-    var shade = 1.0 - abs(sdf)
-    if shade < 0:
-        shade = 0
-    if sdf > eps:
-        tensor[x, y, 0] = -shade
-    elif sdf < -eps:
-        tensor[x, y, 0] = shade
-    else:
-        tensor[x, y, 0] = 1
+    tensor[x, y, 0] = sdf
 
 
 def write_coverage[
@@ -432,18 +447,48 @@ def write_coverage[
     x: Int,
     y: Int,
 ):
-    if coverage > 0 and coverage != 1:
-        tensor[x, y, 0] = coverage
-        tensor[x, y, 1] = 0
-        tensor[x, y, 2] = 0
-    elif coverage < 0:
+    comptime eps = 5e-3
+    var shade = 1.0 - abs(coverage)
+    if shade < 0:
+        shade = 0
+
+    if coverage > eps:
         tensor[x, y, 0] = 0
         tensor[x, y, 1] = 0
-        tensor[x, y, 2] = abs(coverage)
+        tensor[x, y, 2] = 1
+    elif coverage < -eps:
+        tensor[x, y, 0] = 1
+        tensor[x, y, 1] = 0
+        tensor[x, y, 2] = 0
     else:
-        tensor[x, y, 0] = 1  # coverage
-        tensor[x, y, 1] = 1  # coverage
-        tensor[x, y, 2] = 1  # coverage
+        tensor[x, y, 0] = 1
+        tensor[x, y, 1] = 1
+        tensor[x, y, 2] = 1
+
+
+def write_edge_coverage[
+    image_origin: MutOrigin, //, w: UInt, h: UInt, ch: UInt, layout: Layout
+](
+    mut tensor: TileTensor[
+        dtype=.float32, LayoutType=type_of(layout), origin=image_origin
+    ],
+    coverage: Float32,
+    x: Int,
+    y: Int,
+    linewidth: Float32 = 1,
+    antialias: Float32 = 1,
+):
+    var t = linewidth / 2.0 - antialias
+    var signed_distance = coverage
+    var border_distance = abs(signed_distance) - t
+    var alpha = border_distance / antialias
+    alpha = exp(-alpha * alpha)
+    if border_distance < 0.0:
+        return
+
+    tensor[x, y, 0] = tensor[x, y, 0] * (1 - alpha) + (1 * (alpha))
+    tensor[x, y, 1] = tensor[x, y, 1] * (1 - alpha) + (1 * (alpha))
+    tensor[x, y, 2] = tensor[x, y, 2] * (1 - alpha) + (1 * (alpha))
 
 
 from momanim.io_backends.image import Image, ImageSpace, ImageKind
@@ -497,28 +542,29 @@ struct PixelCenterSampleIterator[
     def __next__(mut self) raises StopIteration -> Self.Element:
         if self._current_y >= Self.h:
             raise StopIteration()
-        if self._current_x >= Self.w - 1:
+        var pixel_x = self._current_x
+        var pixel_y = self._current_y
+        self._current_x += 1
+        if self._current_x >= Self.w:
             self._current_x = 0
             self._current_y += 1
-        else:
-            self._current_x += 1
-        if self._current_y >= Self.h:
-            raise StopIteration()
 
         # TODO: do we need to do signed offsets?
-        var x = Float32(self._current_x) - self.location_origin_ptr[].x() + 0.5
-        var y = Float32(self._current_y) - self.location_origin_ptr[].y() + 0.5
+        var x = Float32(pixel_x) - self.location_origin_ptr[].x() + 0.5
+        var y = Float32(pixel_y) - self.location_origin_ptr[].y() + 0.5
 
         return SamplerItem(
-            self._current_x,
-            self._current_y,
+            pixel_x,
+            pixel_y,
             Position(
                 # TODO: This feel clunky, but maybe this is fine. This really expects that the
                 # range is -1 to 1, and that there are no values greater than +- 1.
                 # We multiply by 2 since the world is -1 +1 in both axis.
                 # So half way point
-                2 * x / Float32(Self.w),
-                2 * y / Float32(Self.h),
+                x,
+                y,
+                # 2 * x / Float32(Self.w),
+                # 2 * y / Float32(Self.h),
                 0,
             ),
         )
@@ -584,6 +630,7 @@ struct Renderer[
                 )
 
     def render(mut self, mut circle: Circle) raises:
+        var pixel_circle = circle.to_pixel_space[self.w, self.h]()
         var tensor = self.source.tensor()
         var coverage_buffer = self.coverage_buffer.tensor()
         var sampler = PixelCenterSampleIterator[self.h, self.w](
@@ -593,7 +640,7 @@ struct Renderer[
             # print(item)
             write_circle_sdf[self.h, self.w, self.ch, Self.CoverageLayout](
                 coverage_buffer,
-                circle,
+                pixel_circle,
                 Int(item.x),
                 Int(item.y),
                 item.current_subsample,
@@ -603,6 +650,13 @@ struct Renderer[
                 coverage_buffer[item.x, item.y, 0],
                 Int(item.x),
                 Int(item.y),
+            )
+            write_edge_coverage[self.h, self.w, self.ch, self.layout](
+                tensor,
+                coverage_buffer[item.x, item.y, 0],
+                Int(item.x),
+                Int(item.y),
+                linewidth=2,
             )
 
     def write(self, path: String) raises:
