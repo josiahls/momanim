@@ -7,6 +7,9 @@
 
 # Build Artifacts
 *.mojopkg
+*.mojoc
+core.*
+
 
 # Submodules
 third_party/

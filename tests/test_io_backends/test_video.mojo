@@ -20,7 +20,7 @@ def test_video_init_from_list() raises:
 
 def test_video_init_from_ptr() raises:
     var elements: List[UInt8] = [1, 2, 3, 4, 5, 6]
-    var ptr = elements.unsafe_ptr().unsafe_origin_cast[MutExternalOrigin]()
+    var ptr = elements.unsafe_ptr().unsafe_origin_cast[MutUntrackedOrigin]()
     var video = Video(ptr, 6)
     assert_equal(video.w, 6)
     assert_equal(video.h, 1)
